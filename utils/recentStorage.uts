@@ -1,0 +1,35 @@
+/**
+ * 最近处理记录存储工具
+ *
+ * 统一管理各功能页面的处理历史记录，
+ * 存储在 localStorage（微信小程序为 Storage）中，
+ * 键名为 'recentList'，最多保留 10 条。
+ */
+
+/**
+ * 添加一条处理记录
+ * @param thumb 缩略图路径
+ * @param name 功能名称（如"图片压缩"）
+ * @param desc 描述信息（如"1.2MB → 300KB"）
+ */
+export const addToRecent = (thumb: string, name: string, desc: string): void => {
+  const item: UTSJSONObject = {
+    thumb: thumb,
+    name: name,
+    desc: desc,
+    time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  }
+
+  try {
+    let list: UTSJSONObject[] = []
+    const stored = uni.getStorageSync('recentList')
+    if (stored) {
+      list = JSON.parse(stored as string) as UTSJSONObject[]
+    }
+    list.unshift(item)
+    if (list.length > 10) list = list.slice(0, 10)
+    uni.setStorageSync('recentList', JSON.stringify(list))
+  } catch (e) {
+    console.error('保存记录失败', e)
+  }
+}

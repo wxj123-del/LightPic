@@ -1,0 +1,278 @@
+<template>
+	<view class="container">
+		<!-- 头部 -->
+		<view class="header">
+			<text class="title">LightPic</text>
+			<text class="subtitle">简洁高效的图片处理工具</text>
+		</view>
+
+		<!-- 功能网格 -->
+		<view class="feature-grid">
+			<view 
+				v-for="(item, index) in features" 
+				:key="index"
+				class="feature-item"
+				@click="navigateTo(item.path)"
+			>
+				<view class="feature-icon" :style="{ backgroundColor: item.color }">
+					<image class="icon-svg" :src="item.iconUrl" mode="scaleToFill" />
+				</view>
+				<text class="feature-name">{{ item.name }}</text>
+			</view>
+		</view>
+
+		<!-- 最近处理（纵向列表，80%宽度居中） -->
+		<view class="recent-section" v-if="recentList.length > 0">
+			<view class="section-header">
+				<text class="section-title">最近处理</text>
+				<text class="clear-btn" @click="clearRecent">清空</text>
+			</view>
+			<view class="recent-list">
+				<view 
+					v-for="(item, index) in recentList" 
+					:key="index"
+					class="recent-card"
+					@click="previewRecent(index)"
+				>
+					<image v-if="!brokenImgs[index]" class="recent-thumb" :src="item['thumb']" mode="aspectFill" @error="onImgError(index)" />
+					<view v-else class="recent-fail">
+						<text class="recent-fail-icon">🖼️</text>
+						<text class="recent-fail-text">图片不可用</text>
+					</view>
+					<view class="recent-overlay">
+						<text class="recent-name">{{ item['name'] }}</text>
+						<text class="recent-desc">{{ item['desc'] }}</text>
+					</view>
+					<text class="recent-time">{{ item['time'] }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 空状态 -->
+		<view class="empty-state" v-else>
+			<text class="empty-text">暂无处理记录</text>
+			<text class="empty-subtext">选择上方功能开始处理图片</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+
+// 将 SVG 路径数组转为 data URL（兼容小程序）
+const buildSvgIcon = (paths: string[]): string => {
+	let svg = '<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">'
+	for (let i = 0; i < paths.length; i++) {
+		svg += '<path d="' + paths[i] + '" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+	}
+	svg += '</svg>'
+	return 'data:image/svg+xml,' + encodeURIComponent(svg)
+}
+
+const features = ref([
+	{ 
+		name: '图片压缩', 
+		iconUrl: buildSvgIcon([
+			'M5 8h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2V10a2 2 0 012-2z',
+			'M7 14l3-4 3 4 4-6',
+			'M15 4v5m-3-3l3-3 3 3'
+		]),
+		path: '/pages/compress/compress', 
+		color: '#0D9488' 
+	},
+	{ 
+		name: '九宫格', 
+		iconUrl: buildSvgIcon([
+			'M5 5h14v14H5z',
+			'M5 12h14',
+			'M12 5v14'
+		]),
+		path: '/pages/grid9/grid9', 
+		color: '#0D9488' 
+	},
+	{ 
+		name: '自由裁剪', 
+		iconUrl: buildSvgIcon([
+			'M8 2v6a4 4 0 004 4h6',
+			'M18 14v6a2 2 0 01-2 2H4a2 2 0 01-2-2V8a2 2 0 012-2h6'
+		]),
+		path: '/pages/crop/crop', 
+		color: '#0D9488' 
+	},
+	{ 
+		name: '像素调节', 
+		iconUrl: buildSvgIcon([
+			'M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14',
+			'M17.5 17.5l4.5 4.5'
+		]),
+		path: '/pages/resize/resize', 
+		color: '#0D9488' 
+	},
+	{ 
+		name: '加水印', 
+		iconUrl: buildSvgIcon([
+			'M8 6h12',
+			'M12 6v12',
+			'M10 18h8'
+		]),
+		path: '/pages/watermark/watermark', 
+		color: '#0D9488' 
+	},
+	{ 
+		name: '拼图', 
+		iconUrl: buildSvgIcon([
+			'M8 4h4a2 2 0 012 2v1h2a2 2 0 012 2v2h1a2 2 0 012 2v4a2 2 0 01-2 2h-4a2 2 0 01-2-2v-1h-2a2 2 0 01-2-2v-2H8a2 2 0 01-2-2V8a2 2 0 012-2z'
+		]),
+		path: '/pages/collage/collage', 
+		color: '#0D9488' 
+	}
+])
+
+const recentList = ref<UTSJSONObject[]>([])
+const brokenImgs = ref<boolean[]>([])
+
+onLoad(() => {
+	// #ifdef MP-WEIXIN
+	uni.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
+	// #endif
+})
+
+onShow(() => { loadRecentList() })
+
+const loadRecentList = () => {
+	try {
+		const stored = uni.getStorageSync('recentList')
+		if (stored) {
+			const list = JSON.parse(stored as string) as UTSJSONObject[]
+			recentList.value = list
+			brokenImgs.value = new Array(list.length).fill(false)
+		}
+	} catch (e) {
+		console.error('加载最近记录失败', e)
+	}
+}
+
+const clearRecent = () => {
+	uni.showModal({
+		title: '提示',
+		content: '确定清空所有记录吗？',
+		success: (res) => {
+			if (res.confirm) {
+				recentList.value = []
+				brokenImgs.value = []
+				uni.removeStorageSync('recentList')
+			}
+		}
+	})
+}
+
+const navigateTo = (path: string) => {
+	uni.navigateTo({ url: path })
+}
+
+// 图片加载失败时标记为破损
+const onImgError = (index: number) => {
+	if (index >= 0 && index < brokenImgs.value.length) {
+		brokenImgs.value[index] = true
+	}
+}
+
+// 点击查看图片
+const previewRecent = (index: number) => {
+	const item = recentList.value[index] as any
+	if (item && item.thumb && !brokenImgs.value[index]) {
+		const thumbs = recentList.value.map((i: any) => i.thumb)
+		uni.previewImage({ urls: thumbs, current: item.thumb })
+	}
+}
+
+function onShareAppMessage() {
+	return { title: 'LightPic - 超好用的图片处理工具', path: '/pages/index/index' }
+}
+
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+	return { title: 'LightPic - 超好用的图片处理工具' }
+}
+// #endif
+</script>
+
+<style>
+.container { min-height: 100vh; background-color: #F8FAFC; padding-bottom: 48rpx; }
+
+/* 头部 */
+.header { background-color: #FFFFFF; padding: 48rpx 32rpx 32rpx; }
+.title { font-size: 48rpx; font-weight: bold; color: #0D9488; display: block; margin-bottom: 8rpx; }
+.subtitle { font-size: 26rpx; color: #64748B; display: block; }
+
+/* 功能网格（用 margin 替代 gap） */
+.feature-grid {
+	display: flex; flex-direction: row; flex-wrap: wrap; padding: 24rpx 24rpx 8rpx;
+}
+.feature-item {
+	width: calc((100% - 48rpx) / 3); background-color: #FFFFFF; border-radius: 16rpx;
+	padding: 28rpx 12rpx; display: flex; flex-direction: column; align-items: center;
+	margin-right: 16rpx; margin-bottom: 16rpx; box-shadow: 0 2rpx 8rpx rgba(0,0,0,0.06);
+}
+.feature-item:nth-child(3n) { margin-right: 0; }
+.feature-item:active { opacity: 0.85; }
+.feature-icon {
+	width: 72rpx; height: 72rpx; border-radius: 18rpx;
+	display: flex; justify-content: center; align-items: center; margin-bottom: 12rpx;
+}
+.icon-svg { width: 36rpx; height: 36rpx; display: block; }
+.feature-name { font-size: 24rpx; color: #0F172A; text-align: center; }
+
+/* 最近处理（纵向列表，80%宽度居中） */
+.recent-section { margin-top: 16rpx; padding: 0 24rpx; }
+.section-header {
+	display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx;
+}
+.section-title { font-size: 30rpx; font-weight: 600; color: #0F172A; }
+.clear-btn { font-size: 24rpx; color: #64748B; padding: 8rpx 0; }
+.clear-btn:active { color: #0D9488; }
+
+/* 纵向列表容器 */
+.recent-list {
+	display: flex; flex-direction: column; align-items: center;
+}
+
+/* 卡片：80%宽度，居中 */
+.recent-card {
+	position: relative; width: 80%; height: 320rpx;
+	margin-bottom: 16rpx; border-radius: 14rpx;
+	overflow: hidden; background-color: #F1F5F9;
+}
+.recent-card:active { opacity: 0.85; transform: scale(0.98); }
+
+.recent-thumb { width: 100%; height: 100%; display: block; }
+
+/* 图片加载失败占位 */
+.recent-fail {
+	width: 100%; height: 100%; display: flex;
+	flex-direction: column; align-items: center; justify-content: center;
+	background-color: #F1F5F9;
+}
+.recent-fail-icon { font-size: 48rpx; display: block; margin-bottom: 6rpx; }
+.recent-fail-text { font-size: 20rpx; color: #94A3B8; display: block; }
+
+.recent-overlay {
+	position: absolute; bottom: 0; left: 0; right: 0;
+	background: linear-gradient(transparent, rgba(0,0,0,0.7)); padding: 40rpx 12rpx 10rpx;
+	pointer-events: none;
+}
+.recent-name { font-size: 24rpx; color: #FFFFFF; font-weight: 500; display: block; }
+.recent-desc { font-size: 20rpx; color: rgba(255,255,255,0.8); display: block; margin-top: 2rpx; }
+
+.recent-time {
+	position: absolute; top: 8rpx; right: 8rpx;
+	font-size: 18rpx; color: rgba(255,255,255,0.7);
+	background-color: rgba(0,0,0,0.35); border-radius: 6rpx; padding: 2rpx 8rpx;
+	z-index: 1; pointer-events: none;
+}
+
+/* 空状态 */
+.empty-state { margin-top: 80rpx; display: flex; flex-direction: column; align-items: center; }
+.empty-text { font-size: 28rpx; color: #64748B; margin-bottom: 8rpx; }
+.empty-subtext { font-size: 24rpx; color: #94A3B8; }
+</style>

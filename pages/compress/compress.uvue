@@ -1,0 +1,578 @@
+<template>
+	<view class="container">
+		<!-- 选择图片 -->
+		<view class="section" v-if="!imagePath">
+			<view class="upload-area" @click="chooseImage">
+				<text class="upload-icon">+</text>
+				<text class="upload-text">点击选择图片</text>
+				<text class="upload-hint">支持 JPG、PNG 格式</text>
+			</view>
+		</view>
+
+		<!-- 图片预览 -->
+		<view class="section" v-else>
+			<view class="preview-card">
+				<image class="preview-image" :src="imagePath" mode="aspectFit" />
+				<view class="image-info">
+					<text class="info-label">原图大小</text>
+					<text class="info-value">{{ originalSize }}</text>
+				</view>
+			</view>
+
+			<!-- 压缩设置 -->
+			<view class="settings-card">
+				<text class="settings-title">压缩质量</text>
+				<view class="slider-wrap">
+					<text class="slider-label">低</text>
+				<slider 
+					class="slider" 
+					min="10" 
+					max="100" 
+					step="5" 
+					:value="quality"
+					@change="onQualityChange"
+					@changing="onQualityChange"
+					activeColor="#0D9488"
+					block-size="24"
+					block-color="#0D9488"
+				/>
+					<text class="slider-label">高</text>
+				</view>
+				<text class="quality-value">{{ quality }}%</text>
+				
+				<view class="estimate-info">
+					<text class="estimate-label">预计大小</text>
+					<text class="estimate-value">{{ estimatedSize }}</text>
+				</view>
+			</view>
+
+			<!-- 操作按钮 -->
+			<view class="action-btns">
+				<button class="btn-secondary" @click="reset">重新选择</button>
+				<button class="btn-primary" @click="compressImage" :loading="processing">开始压缩</button>
+			</view>
+		</view>
+
+		<!-- 压缩结果 -->
+		<view class="result-section" v-if="compressedPath">
+			<view class="result-card">
+				<text class="result-title">压缩完成</text>
+				<image class="result-image" :src="compressedPath" mode="aspectFit" />
+				<view class="result-info">
+					<view class="result-item">
+						<text class="result-label">原图</text>
+						<text class="result-value">{{ originalSize }}</text>
+					</view>
+					<view class="result-arrow">→</view>
+					<view class="result-item">
+						<text class="result-label">压缩后</text>
+						<text class="result-value result-highlight">{{ compressedSize }}</text>
+					</view>
+				</view>
+				<view class="share-hint"><text>已保存的图片可发布到朋友圈</text></view>
+				<view class="btn-row">
+					<!-- #ifdef MP-WEIXIN -->
+					<button class="btn btn1" style="margin-right:12rpx" open-type="share">分享好友</button>
+					<!-- #endif -->
+					<button class="btn btn1" @click="saveImage">保存相册</button>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+/**
+ * 内容安全合规：通过 secCheck 工具进行图片安全检测
+ */
+const checkImageSecurity = (filePath: string, callback: (safe: boolean, msg?: string) => void) => {
+	// #ifdef MP-WEIXIN
+	checkImageSafe(filePath).then((safe) => {
+		callback(safe, safe ? undefined : '图片未通过安全检测')
+	}).catch(() => {
+		callback(false, '检测服务异常')
+	})
+	// #endif
+	// #ifndef MP-WEIXIN
+	callback(true)
+	// #endif
+}
+
+const imagePath = ref('')
+const originalSize = ref('')
+const originalSizeBytes = ref(0)
+const quality = ref(80)
+const processing = ref(false)
+const compressedPath = ref('')
+const compressedSize = ref('')
+const imgWidth = ref(0)
+const imgHeight = ref(0)
+
+// 选择图片
+const chooseImage = () => {
+	uni.chooseImage({
+		count: 1,
+		sizeType: ['original'],
+		sourceType: ['album'],
+		success: (res) => {
+			const path = res.tempFilePaths[0]
+			// #ifdef MP-WEIXIN
+			checkImageSecurity(path, (safe) => {
+				if (safe) {
+					imagePath.value = path
+					getImageInfo(path)
+				}
+			})
+			// #endif
+			// #ifndef MP-WEIXIN
+			imagePath.value = path
+			getImageInfo(path)
+			// #endif
+		}
+	})
+}
+
+// 获取图片信息
+const getImageInfo = (path: string) => {
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.getFileInfo({
+		filePath: path,
+		success: (res) => {
+			originalSizeBytes.value = res.size
+			originalSize.value = formatSize(res.size)
+		}
+	})
+	uni.getImageInfo({
+		src: path,
+		success: (res) => {
+			imgWidth.value = res.width
+			imgHeight.value = res.height
+		}
+	})
+	// #endif
+	
+	// #ifdef H5
+	fetch(path)
+		.then(res => res.blob())
+		.then(blob => {
+			originalSizeBytes.value = blob.size
+			originalSize.value = formatSize(blob.size)
+		})
+	const img = new Image()
+	img.onload = () => {
+		imgWidth.value = img.width
+		imgHeight.value = img.height
+	}
+	img.src = path
+	// #endif
+}
+
+// 格式化大小
+const formatSize = (bytes: number): string => {
+	if (bytes < 1024) return bytes + ' B'
+	if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+	return (bytes / (1024 * 1024)).toFixed(2) + ' MB'
+}
+
+// 质量滑块变化
+const onQualityChange = (e: any) => {
+	quality.value = e.detail.value as number
+}
+
+// 预计大小
+const estimatedSize = computed(() => {
+	if (!originalSizeBytes.value) return '-'
+	const estimated = originalSizeBytes.value * (quality.value / 100) * 0.8
+	return formatSize(estimated)
+})
+
+// 压缩图片
+const compressImage = () => {
+	if (!imagePath.value) return
+	
+	processing.value = true
+	
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.compressImage({
+		src: imagePath.value,
+		quality: quality.value,
+		success: (res) => {
+			compressedPath.value = res.tempFilePath
+			getCompressedSize(res.tempFilePath)
+			processing.value = false
+			addToRecent('图片压缩', `${originalSize.value} → ${compressedSize.value}`)
+		},
+		fail: (err) => {
+			console.error('压缩失败', err)
+			uni.showToast({ title: '压缩失败', icon: 'none' })
+			processing.value = false
+		}
+	})
+	// #endif
+	
+	// #ifdef H5
+	compressImageH5()
+	// #endif
+}
+
+// H5压缩实现
+const compressImageH5 = () => {
+	const img = new Image()
+	img.crossOrigin = 'anonymous'
+	img.onload = () => {
+		const canvas = document.createElement('canvas')
+		canvas.width = imgWidth.value
+		canvas.height = imgHeight.value
+		const ctx = canvas.getContext('2d')
+		if (ctx) {
+			ctx.drawImage(img, 0, 0)
+			compressedPath.value = canvas.toDataURL('image/jpeg', quality.value / 100)
+			getCompressedSize(compressedPath.value)
+			processing.value = false
+			addToRecent('图片压缩', `${originalSize.value} → ${compressedSize.value}`)
+		}
+	}
+	img.onerror = () => {
+		uni.showToast({ title: '图片加载失败', icon: 'none' })
+		processing.value = false
+	}
+	img.src = imagePath.value
+}
+
+// 获取压缩后大小
+const getCompressedSize = (path: string) => {
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.getFileInfo({
+		filePath: path,
+		success: (res) => {
+			compressedSize.value = formatSize(res.size)
+		}
+	})
+	// #endif
+	
+	// #ifdef H5
+	if (path.startsWith('data:')) {
+		// base64图片计算大小
+		const base64 = path.split(',')[1]
+		const size = Math.ceil(base64.length * 3 / 4)
+		compressedSize.value = formatSize(size)
+	} else {
+		fetch(path)
+			.then(res => res.blob())
+			.then(blob => {
+				compressedSize.value = formatSize(blob.size)
+			})
+	}
+	// #endif
+}
+
+// 保存图片
+const saveImage = () => {
+	if (!compressedPath.value) return
+	
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.saveImageToPhotosAlbum({
+		filePath: compressedPath.value,
+		success: () => {
+			uni.showToast({ title: '保存成功', icon: 'success' })
+		},
+		fail: (err) => {
+			console.error('保存失败', err)
+			uni.showToast({ title: '保存失败', icon: 'none' })
+		}
+	})
+	// #endif
+	
+	// #ifdef H5
+	const link = document.createElement('a')
+	link.href = compressedPath.value
+	link.download = 'compressed_' + Date.now() + '.jpg'
+	link.click()
+	uni.showToast({ title: '下载成功', icon: 'success' })
+	// #endif
+}
+
+// 重置
+const reset = () => {
+	imagePath.value = ''
+	originalSize.value = ''
+	originalSizeBytes.value = 0
+	compressedPath.value = ''
+	compressedSize.value = ''
+	quality.value = 80
+}
+
+// 添加到最近记录
+const addToRecent = (name: string, desc: string) => {
+	addRecent(compressedPath.value || imagePath.value, name, desc)
+}
+
+function onShareAppMessage() {
+	return { title: 'LightPic 图片压缩', imageUrl: compressedPath.value }
+}
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+	return { title: 'LightPic 图片压缩' }
+}
+// #endif
+</script>
+
+<style>
+.container {
+	min-height: 100vh;
+	background-color: #F8FAFC;
+	padding: 24rpx;
+}
+
+.section {
+	margin-bottom: 24rpx;
+}
+
+/* 上传区域 */
+.upload-area {
+	background-color: #FFFFFF;
+	border-radius: 16rpx;
+	padding: 80rpx 48rpx;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	border: 2rpx dashed #CBD5E1;
+}
+
+.upload-icon {
+	font-size: 64rpx;
+	color: #0D9488;
+	margin-bottom: 16rpx;
+}
+
+.upload-text {
+	font-size: 32rpx;
+	color: #0F172A;
+	margin-bottom: 8rpx;
+}
+
+.upload-hint {
+	font-size: 24rpx;
+	color: #94A3B8;
+}
+
+/* 预览卡片 */
+.preview-card {
+	background-color: #FFFFFF;
+	border-radius: 16rpx;
+	padding: 24rpx;
+	margin-bottom: 24rpx;
+}
+
+.preview-image {
+	width: 100%;
+	height: 400rpx;
+	border-radius: 12rpx;
+	background-color: #F1F5F9;
+}
+
+.image-info {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-top: 24rpx;
+	padding-top: 24rpx;
+	border-top: 1rpx solid #F1F5F9;
+}
+
+.info-label {
+	font-size: 26rpx;
+	color: #64748B;
+}
+
+.info-value {
+	font-size: 28rpx;
+	color: #0F172A;
+	font-weight: 500;
+}
+
+/* 设置卡片 */
+.settings-card {
+	background-color: #FFFFFF;
+	border-radius: 16rpx;
+	padding: 32rpx;
+	margin-bottom: 24rpx;
+}
+
+.settings-title {
+	font-size: 30rpx;
+	color: #0F172A;
+	font-weight: 600;
+	margin-bottom: 32rpx;
+	display: block;
+}
+
+.slider-wrap {
+	display: flex;
+	align-items: center;
+	margin-bottom: 32rpx;
+	background-color: #F8FAFC;
+	border-radius: 16rpx;
+	padding: 32rpx 24rpx;
+}
+
+.slider-label {
+	font-size: 28rpx;
+	color: #64748B;
+	width: 100rpx;
+	font-weight: 500;
+	text-align: center;
+	flex-shrink: 0;
+}
+
+.slider {
+	flex: 1;
+	margin: 0 24rpx;
+	min-width: 300rpx;
+	height: 60rpx;
+}
+
+.quality-value {
+	font-size: 48rpx;
+	color: #0D9488;
+	font-weight: bold;
+	text-align: center;
+	display: block;
+	margin-bottom: 32rpx;
+}
+
+.estimate-info {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	padding-top: 24rpx;
+	border-top: 1rpx solid #F1F5F9;
+}
+
+.estimate-label {
+	font-size: 26rpx;
+	color: #64748B;
+}
+
+.estimate-value {
+	font-size: 28rpx;
+	color: #0D9488;
+	font-weight: 500;
+}
+
+/* 操作按钮 */
+.action-btns {
+	display: flex;
+	gap: 24rpx;
+}
+
+.btn-primary {
+	flex: 1;
+	background-color: #0D9488;
+	color: #FFFFFF;
+	border-radius: 12rpx;
+	padding: 28rpx 0;
+	font-size: 30rpx;
+	font-weight: 500;
+	border: none;
+}
+
+.btn-primary:active {
+	background-color: #0F766E;
+}
+
+.btn-secondary {
+	flex: 1;
+	background-color: #F1F5F9;
+	color: #0F172A;
+	border-radius: 12rpx;
+	padding: 28rpx 0;
+	font-size: 30rpx;
+	font-weight: 500;
+	border: none;
+}
+
+.btn-secondary:active {
+	background-color: #E2E8F0;
+}
+
+.btn-full {
+	width: 100%;
+	margin-top: 24rpx;
+}
+
+/* 结果区域 */
+.result-section {
+	margin-top: 24rpx;
+}
+
+.result-card {
+	background-color: #FFFFFF;
+	border-radius: 16rpx;
+	padding: 32rpx;
+}
+
+.result-title {
+	font-size: 32rpx;
+	color: #0F172A;
+	font-weight: 600;
+	margin-bottom: 24rpx;
+	display: block;
+}
+
+.result-image {
+	width: 100%;
+	height: 300rpx;
+	border-radius: 12rpx;
+	background-color: #F1F5F9;
+	margin-bottom: 24rpx;
+}
+
+.result-info {
+	display: flex;
+	justify-content: space-around;
+	align-items: center;
+	padding: 24rpx;
+	background-color: #F8FAFC;
+	border-radius: 12rpx;
+	margin-bottom: 24rpx;
+}
+
+.result-item {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.result-label {
+	font-size: 24rpx;
+	color: #64748B;
+	margin-bottom: 8rpx;
+}
+
+.result-value {
+	font-size: 32rpx;
+	color: #0F172A;
+	font-weight: 600;
+}
+
+.result-highlight {
+	color: #0D9488;
+}
+
+.result-arrow {
+	font-size: 36rpx;
+	color: #94A3B8;
+}
+
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+.btn-row { display: flex; }
+.btn { flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx; font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0; }
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+</style>

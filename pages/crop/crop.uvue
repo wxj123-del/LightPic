@@ -1,0 +1,900 @@
+<template>
+  <view class="container">
+    <!-- 选择图片 -->
+    <view class="section" v-if="!imagePath">
+      <view class="upload-area" @click="chooseImage">
+        <text class="upload-icon">+</text>
+        <text class="upload-text">点击选择图片</text>
+        <text class="upload-hint">支持自由裁剪和固定比例</text>
+      </view>
+    </view>
+
+    <!-- 裁剪界面 -->
+    <view class="section" v-else>
+      <!-- 比例选择 -->
+      <view class="ratio-bar">
+        <view 
+          v-for="(item, index) in ratios" 
+          :key="index"
+          class="ratio-item"
+          :class="{ active: selectedRatio === index }"
+          @click="selectRatio(index)"
+        >
+          <text class="ratio-name">{{ item.name }}</text>
+        </view>
+      </view>
+
+      <!-- 裁剪区域 -->
+      <view class="crop-container">
+        <view class="crop-wrapper" :style="cropWrapperStyle">
+          <image 
+            class="crop-image" 
+            :src="imagePath" 
+            mode="aspectFit"
+            @load="onImageLoad"
+          />
+          <!-- 裁剪框（带触摸事件） -->
+          <view class="crop-frame" :style="cropFrameStyle"
+            @touchstart="onFrameTouchStart"
+            @touchmove="onFrameTouchMove"
+            @touchend="onFrameTouchEnd"
+          >
+            <view class="crop-grid">
+              <view class="grid-line horizontal" style="top: 33.33%"></view>
+              <view class="grid-line horizontal" style="top: 66.66%"></view>
+              <view class="grid-line vertical" style="left: 33.33%"></view>
+              <view class="grid-line vertical" style="left: 66.66%"></view>
+            </view>
+            <!-- 四个角触摸热区 -->
+            <view class="corner-zone corner-tl" data-zone="tl"></view>
+            <view class="corner-zone corner-tr" data-zone="tr"></view>
+            <view class="corner-zone corner-bl" data-zone="bl"></view>
+            <view class="corner-zone corner-br" data-zone="br"></view>
+            <!-- 四边触摸热区 -->
+            <view class="edge-zone edge-top" data-zone="t"></view>
+            <view class="edge-zone edge-bottom" data-zone="b"></view>
+            <view class="edge-zone edge-left" data-zone="l"></view>
+            <view class="edge-zone edge-right" data-zone="r"></view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 操作按钮 -->
+      <view class="action-btns">
+        <button class="btn-secondary" @click="reset">重新选择</button>
+        <button class="btn-primary" @click="cropImage" :loading="processing">确认裁剪</button>
+      </view>
+    </view>
+
+    <!-- 结果 -->
+    <view class="result-section" v-if="croppedPath">
+      <view class="result-card">
+        <text class="result-title">裁剪完成</text>
+        <image class="result-image" :src="croppedPath" mode="aspectFit" />
+        <view class="share-hint"><text>已保存的图片可发布到朋友圈</text></view>
+        <view class="btn-row">
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="btn btn1" style="margin-right:12rpx" open-type="share">分享好友</button>
+          <!-- #endif -->
+          <button class="btn btn1" @click="saveImage">保存相册</button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 隐藏canvas -->
+    <canvas 
+      canvas-id="cropCanvas" 
+      id="cropCanvas"
+      type="2d"
+      class="hidden-canvas"
+    ></canvas>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+/**
+ * 内容安全合规：通过 secCheck 工具进行图片安全检测
+ */
+const checkImageSecurity = (filePath: string, callback: (safe: boolean) => void) => {
+  // #ifdef MP-WEIXIN
+  checkImageSafe(filePath).then((safe) => {
+    callback(safe)
+  }).catch(() => {
+    callback(false)
+  })
+  // #endif
+  // #ifndef MP-WEIXIN
+  callback(true)
+  // #endif
+}
+
+const imagePath = ref('')
+const imgWidth = ref(0)
+const imgHeight = ref(0)
+const selectedRatio = ref(0)
+const processing = ref(false)
+const croppedPath = ref('')
+
+// =========== 裁剪框（像素坐标，相对于 crop-wrapper 左上角）===========
+const frameLeft = ref(0)
+const frameTop = ref(0)
+const frameWidth = ref(100)
+const frameHeight = ref(100)
+
+// 图片显示区域信息（由 onImageLoad 计算）
+const imgDisplayLeft = ref(0)
+const imgDisplayTop = ref(0)
+const imgDisplayW = ref(0)
+const imgDisplayH = ref(0)
+
+// wrapper 在视口中的位置（用于触摸坐标转换）
+let wrapperLeft = 0
+let wrapperTop = 0
+
+// 拖拽状态
+let dragMode = ''   // 'move', 'tl', 'tr', 'bl', 'br', 't', 'b', 'l', 'r'
+let startX = 0
+let startY = 0
+let startLeft = 0
+let startTop = 0
+let startW = 0
+let startH = 0
+
+const ratios = ref([
+  { name: '自由', value: 0 },
+  { name: '1:1', value: 1 },
+  { name: '4:3', value: 4/3 },
+  { name: '3:4', value: 3/4 },
+  { name: '16:9', value: 16/9 },
+  { name: '9:16', value: 9/16 }
+])
+
+// =========== 计算 ===========
+
+// 裁剪框样式
+const cropFrameStyle = computed(() => {
+  if (imgDisplayW.value === 0) {
+    return { display: 'none' }
+  }
+  return {
+    left: frameLeft.value + 'px',
+    top: frameTop.value + 'px',
+    width: frameWidth.value + 'px',
+    height: frameHeight.value + 'px'
+  }
+})
+
+// 裁剪容器样式
+const cropWrapperStyle = computed(() => {
+  return {
+    width: '100%',
+    height: '500rpx'
+  }
+})
+
+// 初始化裁剪框 = 图片显示区域
+const initFrameToImage = () => {
+  frameLeft.value = imgDisplayLeft.value
+  frameTop.value = imgDisplayTop.value
+  frameWidth.value = imgDisplayW.value
+  frameHeight.value = imgDisplayH.value
+}
+
+// 边界限制（框不能超出图片显示区域）
+const clampFrame = () => {
+  const minSize = 20  // 最小 20px
+  let l = frameLeft.value
+  let t = frameTop.value
+  let w = frameWidth.value
+  let h = frameHeight.value
+  
+  // 限制最小尺寸
+  w = Math.max(minSize, w)
+  h = Math.max(minSize, h)
+  
+  const imgL = imgDisplayLeft.value
+  const imgT = imgDisplayTop.value
+  const imgR = imgDisplayLeft.value + imgDisplayW.value
+  const imgB = imgDisplayTop.value + imgDisplayH.value
+  
+  // 不能超出图片范围
+  if (l < imgL) { l = imgL }
+  if (t < imgT) { t = imgT }
+  if (l + w > imgR) { l = imgR - w }
+  if (t + h > imgB) { t = imgB - h }
+  
+  // 重新限制（防止修正后尺寸再次越界）
+  if (l < imgL) { l = imgL; w = imgR - imgL }
+  if (t < imgT) { t = imgT; h = imgB - imgT }
+  
+  frameLeft.value = l
+  frameTop.value = t
+  frameWidth.value = w
+  frameHeight.value = h
+}
+
+// =========== 选择图片 ===========
+const chooseImage = () => {
+  uni.chooseImage({
+    count: 1,
+    sizeType: ['original'],
+    sourceType: ['album'],
+    success: (res) => {
+      const path = res.tempFilePaths[0]
+      // #ifdef MP-WEIXIN
+      checkImageSecurity(path, (safe) => {
+        if (safe) {
+          imagePath.value = path
+          croppedPath.value = ''
+          selectedRatio.value = 0
+        }
+      })
+      // #endif
+      // #ifndef MP-WEIXIN
+      imagePath.value = path
+      croppedPath.value = ''
+      selectedRatio.value = 0
+      // #endif
+    }
+  })
+}
+
+// =========== 图片加载完成 ===========
+const onImageLoad = (e: { detail: { width: number; height: number } }) => {
+  imgWidth.value = e.detail.width
+  imgHeight.value = e.detail.height
+  
+  // 等待布局完成再查询
+  setTimeout(() => {
+    calcDisplayInfo()
+  }, 50)
+}
+
+const calcDisplayInfo = () => {
+  uni.createSelectorQuery().select('.crop-wrapper').boundingClientRect().exec((res) => {
+    if (!res || !res[0]) return
+    const cw = res[0].width as number
+    const ch = res[0].height as number
+    wrapperLeft = res[0].left as number
+    wrapperTop = res[0].top as number
+    
+    // aspectFit 计算
+    const imgW = imgWidth.value
+    const imgH = imgHeight.value
+    let dW = cw
+    let dH = ch
+    const imgRatio = imgW / imgH
+    const containerRatio = cw / ch
+    
+    if (imgRatio > containerRatio) {
+      dW = cw
+      dH = cw / imgRatio
+    } else {
+      dH = ch
+      dW = ch * imgRatio
+    }
+    
+    imgDisplayLeft.value = (cw - dW) / 2
+    imgDisplayTop.value = (ch - dH) / 2
+    imgDisplayW.value = dW
+    imgDisplayH.value = dH
+    
+    // 初始化裁剪框
+    initFrameToImage()
+  })
+}
+
+// =========== 比例选择 ===========
+const selectRatio = (index: number) => {
+  selectedRatio.value = index
+  const ratio = ratios.value[index].value
+  if (ratio === 0) {
+    // 自由模式：填满图片显示区域
+    initFrameToImage()
+  } else {
+    // 固定比例：居中裁剪框
+    const dw = imgDisplayW.value
+    const dh = imgDisplayH.value
+    const dl = imgDisplayLeft.value
+    const dt = imgDisplayTop.value
+    if (dw > 0 && dh > 0) {
+      let newW: number, newH: number
+      if (ratio >= 1) {
+        // 宽屏比例（4:3, 16:9）：以宽度为基准
+        newW = dw
+        newH = dw / ratio
+        if (newH > dh) {
+          // 高度不够，以高度为基准
+          newH = dh
+          newW = dh * ratio
+        }
+      } else {
+        // 窄屏比例（3:4, 9:16）：以高度为基准
+        newH = dh
+        newW = dh * ratio
+        if (newW > dw) {
+          // 宽度不够，以宽度为基准
+          newW = dw
+          newH = dw / ratio
+        }
+      }
+      frameLeft.value = dl + (dw - newW) / 2
+      frameTop.value = dt + (dh - newH) / 2
+      frameWidth.value = newW
+      frameHeight.value = newH
+    }
+  }
+}
+
+// =========== 触摸事件（@touchstart / move / end 放在 crop-frame 上）===========
+
+const onFrameTouchStart = (e: any) => {
+  if (imgDisplayW.value === 0) return
+  const touch = e.touches[0]
+  if (!touch) return
+  
+  const tx = touch.pageX || touch.clientX
+  const ty = touch.pageY || touch.clientY
+  
+  // 触摸点相对于 wrapper 的坐标
+  const rx = tx - wrapperLeft
+  const ry = ty - wrapperTop
+  
+  // 帧的边界（相对于 wrapper）
+  const fl = frameLeft.value
+  const ft = frameTop.value
+  const fr = fl + frameWidth.value
+  const fb = ft + frameHeight.value
+  
+  // 热区大小（像素），不超过 frame 尺寸的 25%
+  const zoneSize = Math.min(44, Math.min(frameWidth.value, frameHeight.value) * 0.25)
+  
+  // 命中测试：角 > 边 > 内部移动
+  let mode = ''
+  if (Math.abs(rx - fl) < zoneSize && Math.abs(ry - ft) < zoneSize) mode = 'tl'
+  else if (Math.abs(rx - fr) < zoneSize && Math.abs(ry - ft) < zoneSize) mode = 'tr'
+  else if (Math.abs(rx - fl) < zoneSize && Math.abs(ry - fb) < zoneSize) mode = 'bl'
+  else if (Math.abs(rx - fr) < zoneSize && Math.abs(ry - fb) < zoneSize) mode = 'br'
+  else if (Math.abs(ry - ft) < zoneSize && rx > fl && rx < fr) mode = 't'
+  else if (Math.abs(ry - fb) < zoneSize && rx > fl && rx < fr) mode = 'b'
+  else if (Math.abs(rx - fl) < zoneSize && ry > ft && ry < fb) mode = 'l'
+  else if (Math.abs(rx - fr) < zoneSize && ry > ft && ry < fb) mode = 'r'
+  else if (rx >= fl && rx <= fr && ry >= ft && ry <= fb) mode = 'move'
+  
+  if (!mode) return
+  
+  dragMode = mode
+  startX = tx
+  startY = ty
+  startLeft = frameLeft.value
+  startTop = frameTop.value
+  startW = frameWidth.value
+  startH = frameHeight.value
+}
+
+const onFrameTouchMove = (e: any) => {
+  if (!dragMode) return
+  const touch = e.touches[0]
+  if (!touch) return
+  if (imgDisplayW.value === 0) return
+  
+  const tx = touch.pageX || touch.clientX
+  const ty = touch.pageY || touch.clientY
+  
+  // 页面坐标差（不受视口滚动影响）
+  const dx = tx - startX
+  const dy = ty - startY
+  
+  // 应用拖拽/缩放
+  let newL = startLeft
+  let newT = startTop
+  let newW = startW
+  let newH = startH
+  
+  const ratio = ratios.value[selectedRatio.value].value
+  const isFree = (ratio === 0)
+  
+  switch (dragMode) {
+    case 'move':
+      newL = startLeft + dx
+      newT = startTop + dy
+      break
+    case 'tl': newL = startLeft + dx; newT = startTop + dy; newW = startW - dx; newH = startH - dy; break
+    case 'tr': newT = startTop + dy; newW = startW + dx; newH = startH - dy; break
+    case 'bl': newL = startLeft + dx; newW = startW - dx; newH = startH + dy; break
+    case 'br': newW = startW + dx; newH = startH + dy; break
+    case 't':  newT = startTop + dy; newH = startH - dy; break
+    case 'b':  newH = startH + dy; break
+    case 'l':  newL = startLeft + dx; newW = startW - dx; break
+    case 'r':  newW = startW + dx; break
+  }
+  
+  // 固定比例模式
+  if (!isFree) {
+    // 根据拖拽方向和手柄类型，计算新的宽高（保持宽高比）
+    if (dragMode === 'move') {
+      // 移动模式不改变尺寸
+    } else {
+      // 计算宽度方向和高度方向各自能到达的新尺寸
+      let wFromW = newW  // 从宽度计算
+      let hFromW = wFromW / ratio
+      let lFromW = newL
+      let tFromW = newT
+      
+      let hFromH = newH  // 从高度计算
+      let wFromH = hFromH * ratio
+      let lFromH = newL
+      let tFromH = newT
+      
+      // 对于涉及左侧/上侧的手柄，需要调整位置使对侧锚定
+      // 宽度优先的位置
+      switch (dragMode) {
+        case 'tl': lFromW = startLeft + startW - wFromW; tFromW = startTop + startH - hFromW; break
+        case 'tr': tFromW = startTop + startH - hFromW; break
+        case 'bl': lFromW = startLeft + startW - wFromW; break
+        case 't':  tFromW = startTop + startH - hFromW; break
+        case 'l':  lFromW = startLeft + startW - wFromW; break
+      }
+      switch (dragMode) {
+        case 'tl': lFromH = startLeft + startW - wFromH; tFromH = startTop + startH - hFromH; break
+        case 'tr': tFromH = startTop + startH - hFromH; break
+        case 'bl': lFromH = startLeft + startW - wFromH; break
+        case 't':  tFromH = startTop + startH - hFromH; break
+        case 'l':  lFromH = startLeft + startW - wFromH; break
+      }
+      
+      // 选择与用户拖拽方向更匹配的方案
+      const useW = Math.abs(dx) >= Math.abs(dy)
+      if (useW) {
+        newW = wFromW; newH = hFromW; newL = lFromW; newT = tFromW
+      } else {
+        newW = wFromH; newH = hFromH; newL = lFromH; newT = tFromH
+      }
+      
+      // 确保不超出图片边界
+      const imgL = imgDisplayLeft.value
+      const imgT = imgDisplayTop.value
+      const imgR = imgL + imgDisplayW.value
+      const imgB = imgT + imgDisplayH.value
+      
+      // 如果宽度方案越界，回退到高度方案（反之亦然）
+      if (useW) {
+        if (newL < imgL || newT < imgT || newL + newW > imgR || newT + newH > imgB) {
+          newW = wFromH; newH = hFromH; newL = lFromH; newT = tFromH
+        }
+      } else {
+        if (newL < imgL || newT < imgT || newL + newW > imgR || newT + newH > imgB) {
+          newW = wFromW; newH = hFromW; newL = lFromW; newT = tFromW
+        }
+      }
+    }
+    // 确保最小尺寸
+    newW = Math.max(20, newW)
+    newH = Math.max(20, newH)
+  }
+  
+  // 自由模式限制最小像素
+  if (isFree) {
+    newW = Math.max(20, newW)
+    newH = Math.max(20, newH)
+  }
+  
+  frameLeft.value = newL
+  frameTop.value = newT
+  frameWidth.value = newW
+  frameHeight.value = newH
+  
+  clampFrame()
+}
+
+const onFrameTouchEnd = () => {
+  dragMode = ''
+}
+
+// =========== 裁剪图片 ===========
+const cropImage = () => {
+  if (!imagePath.value) return
+  
+  processing.value = true
+  
+  // 获取图片信息
+  uni.getImageInfo({
+    src: imagePath.value,
+    success: (res) => {
+      const imgW = res.width
+      const imgH = res.height
+      
+      // 裁剪框相对于图片显示区域的百分比
+      const dl = imgDisplayLeft.value
+      const dt = imgDisplayTop.value
+      const dw = imgDisplayW.value
+      const dh = imgDisplayH.value
+      
+      if (dw === 0 || dh === 0) {
+        uni.showToast({ title: '图片信息未就绪', icon: 'none' })
+        processing.value = false
+        return
+      }
+      
+      // 裁剪框在原始图片上的像素坐标
+      const cropX = Math.round((frameLeft.value - dl) / dw * imgW)
+      const cropY = Math.round((frameTop.value - dt) / dh * imgH)
+      const cropW = Math.round(frameWidth.value / dw * imgW)
+      const cropH = Math.round(frameHeight.value / dh * imgH)
+      
+      // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+      const query = uni.createSelectorQuery()
+      query.select('#cropCanvas').fields({ node: true, size: true }).exec((res2) => {
+        const canvas = res2[0].node
+        if (!canvas) {
+          uni.showToast({ title: 'Canvas初始化失败', icon: 'none' })
+          processing.value = false
+          return
+        }
+        
+        const ctx = canvas.getContext('2d')
+        canvas.width = cropW
+        canvas.height = cropH
+        
+        const img = canvas.createImage()
+        img.onload = () => {
+          ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH)
+          uni.canvasToTempFilePath({
+            canvas: canvas,
+            success: (res3) => {
+              croppedPath.value = res3.tempFilePath
+              processing.value = false
+              addToRecent('自由裁剪', `${Math.round(cropW)}×${Math.round(cropH)}px`)
+            },
+            fail: (err) => {
+              console.error('裁剪失败', err)
+              uni.showToast({ title: '裁剪失败', icon: 'none' })
+              processing.value = false
+            }
+          })
+        }
+        img.src = imagePath.value
+      })
+      // #endif
+      
+      // #ifdef H5
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.onload = () => {
+        const canvas = document.createElement('canvas')
+        canvas.width = cropW
+        canvas.height = cropH
+        const ctx2d = canvas.getContext('2d')
+        if (ctx2d) {
+          ctx2d.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH)
+          croppedPath.value = canvas.toDataURL('image/jpeg', 0.95)
+          processing.value = false
+          addToRecent('自由裁剪', `${Math.round(cropW)}×${Math.round(cropH)}px`)
+        }
+      }
+      img.src = imagePath.value
+      // #endif
+    }
+  })
+}
+
+// 保存图片
+const saveImage = () => {
+  if (!croppedPath.value) return
+  
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  uni.saveImageToPhotosAlbum({
+    filePath: croppedPath.value,
+    success: () => {
+      uni.showToast({ title: '保存成功', icon: 'success' })
+    },
+    fail: () => {
+      uni.showToast({ title: '保存失败', icon: 'none' })
+    }
+  })
+  // #endif
+  
+  // #ifdef H5
+  const link = document.createElement('a')
+  link.href = croppedPath.value
+  link.download = `cropped_${Date.now()}.jpg`
+  link.click()
+  uni.showToast({ title: '下载成功', icon: 'success' })
+  // #endif
+}
+
+// 重置
+const reset = () => {
+  imagePath.value = ''
+  imgWidth.value = 0
+  imgHeight.value = 0
+  croppedPath.value = ''
+  selectedRatio.value = 0
+  frameLeft.value = 0
+  frameTop.value = 0
+  frameWidth.value = 100
+  frameHeight.value = 100
+  imgDisplayLeft.value = 0
+  imgDisplayTop.value = 0
+  imgDisplayW.value = 0
+  imgDisplayH.value = 0
+  wrapperLeft = 0
+  wrapperTop = 0
+}
+
+// 添加到最近记录
+const addToRecent = (name: string, desc: string) => {
+  addRecent(croppedPath.value, name, desc)
+}
+
+// 分享
+function onShareAppMessage() {
+  return { title: 'LightPic 自由裁剪', imageUrl: croppedPath.value }
+}
+
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+  return { title: 'LightPic 自由裁剪' }
+}
+// #endif
+</script>
+
+<style>
+.container {
+  min-height: 100vh;
+  background-color: #F8FAFC;
+  padding: 24rpx;
+}
+
+.section {
+  margin-bottom: 24rpx;
+}
+
+/* 上传区域 */
+.upload-area {
+  background-color: #FFFFFF;
+  border-radius: 16rpx;
+  padding: 80rpx 48rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 2rpx dashed #CBD5E1;
+}
+
+.upload-icon {
+  font-size: 64rpx;
+  color: #0D9488;
+  margin-bottom: 16rpx;
+}
+
+.upload-text {
+  font-size: 32rpx;
+  color: #0F172A;
+  margin-bottom: 8rpx;
+}
+
+.upload-hint {
+  font-size: 24rpx;
+  color: #94A3B8;
+}
+
+/* 比例选择栏 */
+.ratio-bar {
+  display: flex;
+  flex-direction: row;
+  background-color: #FFFFFF;
+  border-radius: 12rpx;
+  padding: 8rpx;
+  margin-bottom: 24rpx;
+  overflow-x: auto;
+}
+
+.ratio-item {
+  flex: 1;
+  padding: 20rpx 24rpx;
+  text-align: center;
+  border-radius: 8rpx;
+}
+
+.ratio-item.active {
+  background-color: #0D9488;
+}
+
+.ratio-name {
+  font-size: 26rpx;
+  color: #64748B;
+}
+
+.ratio-item.active .ratio-name {
+  color: #FFFFFF;
+  font-weight: 500;
+}
+
+/* 裁剪容器 */
+.crop-container {
+  background-color: #0F172A;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  margin-bottom: 24rpx;
+}
+
+.crop-wrapper {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.crop-image {
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 裁剪框 */
+.crop-frame {
+  position: absolute;
+  border: 4rpx solid #FFFFFF;
+  box-shadow: 0 0 0 9999rpx rgba(0, 0, 0, 0.5);
+  touch-action: none;
+}
+
+.crop-grid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.grid-line {
+  position: absolute;
+  background-color: rgba(255, 255, 255, 0.5);
+}
+
+.grid-line.horizontal {
+  left: 0;
+  right: 0;
+  height: 2rpx;
+}
+
+.grid-line.vertical {
+  top: 0;
+  bottom: 0;
+  width: 2rpx;
+}
+
+/* 四个角触摸热区 */
+.corner-zone {
+  position: absolute;
+  width: 44rpx;
+  height: 44rpx;
+  z-index: 10;
+  border-color: #0D9488;
+  border-style: solid;
+}
+
+.corner-zone::after {
+  content: '';
+  position: absolute;
+  width: 20rpx;
+  height: 20rpx;
+  border-width: 6rpx;
+  border-style: solid;
+  border-color: #0D9488;
+}
+
+.corner-tl { top: -12rpx; left: -12rpx; }
+.corner-tl::after { top: 0; left: 0; border-width: 6rpx 0 0 6rpx; }
+
+.corner-tr { top: -12rpx; right: -12rpx; }
+.corner-tr::after { top: 0; right: 0; border-width: 6rpx 6rpx 0 0; }
+
+.corner-bl { bottom: -12rpx; left: -12rpx; }
+.corner-bl::after { bottom: 0; left: 0; border-width: 0 0 6rpx 6rpx; }
+
+.corner-br { bottom: -12rpx; right: -12rpx; }
+.corner-br::after { bottom: 0; right: 0; border-width: 0 6rpx 6rpx 0; }
+
+/* 四边触摸热区 */
+.edge-zone {
+  position: absolute;
+  z-index: 5;
+}
+
+.edge-top    { top: -10rpx; left: 22rpx; right: 22rpx; height: 20rpx; }
+.edge-bottom { bottom: -10rpx; left: 22rpx; right: 22rpx; height: 20rpx; }
+.edge-left   { left: -10rpx; top: 22rpx; bottom: 22rpx; width: 20rpx; }
+.edge-right  { right: -10rpx; top: 22rpx; bottom: 22rpx; width: 20rpx; }
+
+/* 操作按钮 */
+.action-btns {
+  display: flex;
+  gap: 24rpx;
+}
+
+.btn-primary {
+  flex: 1;
+  background-color: #0D9488;
+  color: #FFFFFF;
+  border-radius: 12rpx;
+  padding: 28rpx 0;
+  font-size: 30rpx;
+  font-weight: 500;
+  border: none;
+}
+
+.btn-primary:active {
+  background-color: #0F766E;
+}
+
+.btn-secondary {
+  flex: 1;
+  background-color: #F1F5F9;
+  color: #0F172A;
+  border-radius: 12rpx;
+  padding: 28rpx 0;
+  font-size: 30rpx;
+  font-weight: 500;
+  border: none;
+}
+
+.btn-secondary:active {
+  background-color: #E2E8F0;
+}
+
+.btn-full {
+  width: 100%;
+  margin-top: 24rpx;
+}
+
+/* 结果区域 */
+.result-section {
+  margin-top: 24rpx;
+}
+
+.result-card {
+  background-color: #FFFFFF;
+  border-radius: 16rpx;
+  padding: 32rpx;
+}
+
+.result-title {
+  font-size: 32rpx;
+  color: #0F172A;
+  font-weight: 600;
+  margin-bottom: 24rpx;
+  display: block;
+}
+
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+
+.btn-row { display: flex; }
+.btn { flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx; font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0; }
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+
+.result-image {
+  width: 100%;
+  height: 400rpx;
+  border-radius: 12rpx;
+  background-color: #F1F5F9;
+}
+
+/* 隐藏canvas */
+.hidden-canvas {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1000px;
+  height: 1000px;
+}
+</style>

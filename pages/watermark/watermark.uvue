@@ -1,0 +1,459 @@
+<template>
+  <view class="container">
+    <view class="section" v-if="!imagePath">
+      <view class="upload-area" @click="chooseImage">
+        <text class="upload-icon">+</text>
+        <text class="upload-text">点击选择图片</text>
+        <text class="upload-hint">添加文字水印</text>
+      </view>
+    </view>
+
+    <view class="section" v-else>
+
+      <view class="preview-card">
+        <image class="preview-image" :src="previewPath || imagePath" mode="aspectFit" />
+        <view class="preview-badge" v-if="previewIsThumb">
+          <text class="badge-text">预览模式</text>
+        </view>
+      </view>
+
+      <view class="settings-card">
+
+        <!-- 文字 -->
+        <view class="group">
+          <text class="group-title">文字设置</text>
+          <input class="input" v-model="watermarkText" placeholder="输入文字，\\n 可换行" @input="onTextInput" />
+        </view>
+
+        <!-- 样式 -->
+        <view class="group">
+          <text class="group-title">样式设置</text>
+
+          <!-- 字体行 -->
+          <view class="hbox wrap mb6">
+            <view v-for="(f, i) in fontList" :key="i"
+              class="chip" :class="{ on: selectedFont === i }"
+              @click="selectFont(i)"><text style="font-size:24rpx">{{ f }}</text></view>
+          </view>
+
+          <!-- 滑块行 -->
+          <view class="hbox slider-box">
+            <text class="sl">字号</text>
+            <slider class="sld" min="12" max="72" step="2" :value="fontSize"
+              @changing="onFzC" @change="onFzC2" activeColor="#0D9488" block-size="18" block-color="#0D9488" />
+            <text class="sv">{{ fontSize }}</text>
+          </view>
+          <view class="hbox slider-box">
+            <text class="sl">透明</text>
+            <slider class="sld" min="10" max="100" step="5" :value="opacity"
+              @changing="onOpC" @change="onOpC2" activeColor="#0D9488" block-size="18" block-color="#0D9488" />
+            <text class="sv">{{ opacity }}%</text>
+          </view>
+          <view class="hbox slider-box">
+            <text class="sl">旋转</text>
+            <slider class="sld" min="-90" max="90" step="1" :value="rotation"
+              @changing="onRtC" @change="onRtC2" activeColor="#0D9488" block-size="18" block-color="#0D9488" />
+            <text class="sv">{{ rotation }}°</text>
+          </view>
+
+          <!-- 颜色行 -->
+          <text class="gl">颜色</text>
+          <view class="hbox wrap">
+            <view v-for="(c, i) in presetColors" :key="i"
+              class="dot" :style="{ backgroundColor: c }"
+              :class="{ on: !showCustom && selectedColor === i }"
+              @click="pickColor(i)"></view>
+            <view class="dot dot-add" :class="{ on: showCustom }" @click="toggleCustom">
+              <text style="font-size:22rpx;color:#94A3B8">+</text>
+            </view>
+          </view>
+          <view class="hex-line" v-if="showCustom">
+            <input class="hex-input" v-model="customHex" placeholder="#FFFFFF" maxlength="7" @input="onHexInput" />
+            <view class="hex-preview" :style="{ backgroundColor: customHex }"></view>
+          </view>
+        </view>
+
+        <!-- 位置 -->
+        <view class="group">
+          <text class="group-title">位置设置</text>
+          <view class="pos-grid">
+            <view class="pos-row">
+              <view v-for="(pos, i) in positions.slice(0,3)" :key="i"
+                class="pcell" :class="{ active: selectedPosition === i }"
+                @click="selectPosition(i)">
+                <text>{{ pos.icon }}</text>
+              </view>
+            </view>
+            <view class="pos-row">
+              <view v-for="(pos, i) in positions.slice(3,6)" :key="i+3"
+                class="pcell" :class="{ active: selectedPosition === i+3 }"
+                @click="selectPosition(i+3)">
+                <text>{{ pos.icon }}</text>
+              </view>
+            </view>
+            <view class="pos-row">
+              <view v-for="(pos, i) in positions.slice(6,9)" :key="i+6"
+                class="pcell" :class="{ active: selectedPosition === i+6 }"
+                @click="selectPosition(i+6)">
+                <text>{{ pos.icon }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+      </view>
+
+      <view class="btn-row">
+        <button class="btn btn2" @click="reset">重新选择</button>
+        <button class="btn btn1" @click="applyWatermark" :loading="processing">生成水印</button>
+      </view>
+    </view>
+
+    <view class="result-section" v-if="watermarkedPath">
+      <view class="result-card">
+        <text class="result-title">水印已添加</text>
+        <image class="result-image" :src="watermarkedPath" mode="aspectFit" />
+        <view class="share-hint"><text>已保存的图片可发布到朋友圈</text></view>
+        <view class="btn-row">
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="btn btn1" style="margin-right:12rpx" open-type="share">分享好友</button>
+          <!-- #endif -->
+          <button class="btn btn1" @click="saveImage">保存相册</button>
+        </view>
+      </view>
+    </view>
+
+    <canvas canvas-id="watermarkCanvas" id="watermarkCanvas" type="2d" class="hidden-canvas"></canvas>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+const checkImageSecurity = (filePath: string, callback: (safe: boolean) => void) => {
+  // #ifdef MP-WEIXIN
+  checkImageSafe(filePath).then((safe) => { callback(safe) }).catch(() => { callback(false) })
+  // #endif
+  // #ifndef MP-WEIXIN
+  callback(true)
+  // #endif
+}
+
+const imagePath = ref('')
+const previewPath = ref('')
+const watermarkedPath = ref('')
+const imgWidth = ref(0)
+const imgHeight = ref(0)
+const processing = ref(false)
+const previewIsThumb = ref(false)
+
+const watermarkText = ref('LightPic')
+const fontSize = ref(36)
+const opacity = ref(70)
+const rotation = ref(0)
+const selectedPosition = ref(4)
+const selectedFont = ref(0)
+
+const presetColors = ref(['#FFFFFF', '#000000', '#0D9488', '#EF4444', '#F59E0B', '#3B82F6'])
+const selectedColor = ref(0)
+const showCustom = ref(false)
+const customHex = ref('#FFFFFF')
+
+const getColor = (): string => {
+  if (showCustom.value && /^#[0-9a-fA-F]{6}$/.test(customHex.value)) return customHex.value
+  return presetColors.value[selectedColor.value]
+}
+
+const positions = ref([
+  { icon: '↖', x: 0.05, y: 0.05 }, { icon: '↑', x: 0.5, y: 0.05 }, { icon: '↗', x: 0.95, y: 0.05 },
+  { icon: '←', x: 0.05, y: 0.5 },  { icon: '●', x: 0.5, y: 0.5 },  { icon: '→', x: 0.95, y: 0.5 },
+  { icon: '↙', x: 0.05, y: 0.95 }, { icon: '↓', x: 0.5, y: 0.95 }, { icon: '↘', x: 0.95, y: 0.95 }
+])
+
+const fontList = ref(['默认', '黑体', '宋体', '楷体'])
+
+let previewTimer: number | null = null
+const schedulePreview = () => {
+  if (previewTimer !== null) { clearTimeout(previewTimer) }
+  previewTimer = setTimeout(() => { previewTimer = null; doPreview() }, 200)
+}
+
+const chooseImage = () => {
+  uni.chooseImage({
+    count: 1, sizeType: ['original'], sourceType: ['album'],
+    success: (res) => {
+      const path = res.tempFilePaths[0]
+      // #ifdef MP-WEIXIN
+      checkImageSecurity(path, (safe) => {
+        if (safe) { imagePath.value = path; watermarkedPath.value = ''; previewPath.value = ''; loadInfo(path) }
+      })
+      // #endif
+      // #ifndef MP-WEIXIN
+      imagePath.value = path; watermarkedPath.value = ''; previewPath.value = ''; loadInfo(path)
+      // #endif
+    }
+  })
+}
+
+const loadInfo = (path: string) => {
+  uni.getImageInfo({ src: path, success: (res) => { imgWidth.value = res.width; imgHeight.value = res.height; schedulePreview() } })
+}
+
+const selectPosition = (i: number) => { selectedPosition.value = i; schedulePreview() }
+const selectFont = (i: number) => { selectedFont.value = i; schedulePreview() }
+const onTextInput = () => { schedulePreview() }
+
+const pickColor = (i: number) => { showCustom.value = false; selectedColor.value = i; schedulePreview() }
+const toggleCustom = () => { showCustom.value = !showCustom.value; if (showCustom.value) { customHex.value = presetColors.value[selectedColor.value] }; schedulePreview() }
+const onHexInput = () => {
+  let v = customHex.value
+  if (v && v[0] !== '#') { v = '#' + v; customHex.value = v }
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) { schedulePreview() }
+}
+
+// slider 独立 handler
+const onFzC = (e: any) => { fontSize.value = e.detail.value as number }
+const onFzC2 = (e: any) => { fontSize.value = e.detail.value as number; schedulePreview() }
+const onOpC = (e: any) => { opacity.value = e.detail.value as number }
+const onOpC2 = (e: any) => { opacity.value = e.detail.value as number; schedulePreview() }
+const onRtC = (e: any) => { rotation.value = e.detail.value as number }
+const onRtC2 = (e: any) => { rotation.value = e.detail.value as number; schedulePreview() }
+
+// 绘制
+const drawWM = (ctx: any, cw: number, ch: number, thumb: boolean) => {
+  const pos = positions.value[selectedPosition.value]
+  const color = getColor()
+  const fonts = ['sans-serif','"PingFang SC","Microsoft YaHei",sans-serif','"STSong","SimSun",serif','"STKaiti","KaiTi",serif']
+  let fs = fontSize.value
+  if (thumb) { const s = Math.min(cw / imgWidth.value, ch / imgHeight.value, 1); fs = Math.max(10, Math.floor(fontSize.value * s)) }
+  
+  ctx.save()
+  ctx.globalAlpha = opacity.value / 100
+  ctx.fillStyle = color
+  ctx.font = `${fs}px ${fonts[selectedFont.value]}`
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+  
+  const b = (parseInt(color.substring(1,3),16)*299 + parseInt(color.substring(3,5),16)*587 + parseInt(color.substring(5,7),16)*114) / 1000
+  ctx.shadowColor = b > 128 ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.6)'
+  ctx.shadowBlur = Math.max(2, fs * 0.15)
+  
+  const lines = watermarkText.value.split('\\n').filter((l: string) => l.trim())
+  if (lines.length === 0) lines.push(watermarkText.value)
+  const lh = fs * 1.4; const th = lines.length * lh; const mx = cw * 0.04; const my = ch * 0.04
+  let bx = cw * pos.x; let by = ch * pos.y
+  bx = Math.max(mx, Math.min(cw - mx, bx))
+  by = Math.max(my + th / 2, Math.min(ch - my - th / 2, by))
+  if (rotation.value !== 0) { ctx.translate(bx, by); ctx.rotate(rotation.value * Math.PI / 180); bx = 0; by = 0 }
+  const sy = by - (lines.length - 1) * lh / 2
+  for (let i = 0; i < lines.length; i++) { ctx.fillText(lines[i], bx, sy + i * lh) }
+  ctx.restore()
+}
+
+const doPreview = () => {
+  if (!imagePath.value || !watermarkText.value || imgWidth.value === 0) return
+  const s = Math.min(800 / imgWidth.value, 800 / imgHeight.value, 1)
+  const pw = Math.floor(imgWidth.value * s); const ph = Math.floor(imgHeight.value * s)
+  previewIsThumb.value = (s < 1)
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  uni.createSelectorQuery().select('#watermarkCanvas').fields({ node: true, size: true }).exec((res) => {
+    const node = res[0].node; if (!node) return
+    renderPrev(node, pw, ph)
+  })
+  // #endif
+  // #ifdef H5
+  const c = document.createElement('canvas'); renderPrev(c, pw, ph)
+  // #endif
+}
+
+const renderPrev = (c: any, w: number, h: number) => {
+  c.width = w; c.height = h; const ctx = c.getContext('2d'); if (!ctx) return
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  const img = c.createImage()
+  img.onload = () => { ctx.drawImage(img, 0, 0, w, h); drawWM(ctx, w, h, true); uni.canvasToTempFilePath({ canvas: c, success: (r) => { previewPath.value = r.tempFilePath } }) }
+  img.src = imagePath.value
+  // #endif
+  // #ifdef H5
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.onload = () => { ctx.drawImage(img, 0, 0, w, h); drawWM(ctx, w, h, true); previewPath.value = c.toDataURL('image/jpeg', 0.85) }
+  img.src = imagePath.value
+  // #endif
+}
+
+const applyWatermark = () => {
+  if (!imagePath.value || !watermarkText.value) { uni.showToast({ title: '请输入水印文字', icon: 'none' }); return }
+  if (imgWidth.value === 0) { uni.showToast({ title: '图片信息未就绪', icon: 'none' }); return }
+  processing.value = true; const W = imgWidth.value; const H = imgHeight.value
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  uni.createSelectorQuery().select('#watermarkCanvas').fields({ node: true, size: true }).exec((res) => {
+    const c = res[0].node; if (!c) { uni.showToast({ title: 'Canvas初始化失败', icon: 'none' }); processing.value = false; return }
+    const ctx = c.getContext('2d'); c.width = W; c.height = H
+    const img = c.createImage()
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0); drawWM(ctx, W, H, false)
+      uni.canvasToTempFilePath({ canvas: c, success: (r) => { watermarkedPath.value = r.tempFilePath; processing.value = false; addToRecent('加水印', watermarkText.value) }, fail: () => { uni.showToast({ title: '生成失败', icon: 'none' }); processing.value = false } })
+    }
+    img.onerror = () => { uni.showToast({ title: '图片加载失败', icon: 'none' }); processing.value = false }
+    img.src = imagePath.value
+  })
+  // #endif
+  // #ifdef H5
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const ctx = c.getContext('2d')
+    if (ctx) { ctx.drawImage(img, 0, 0); drawWM(ctx, W, H, false); watermarkedPath.value = c.toDataURL('image/jpeg', 0.92); processing.value = false; addToRecent('加水印', watermarkText.value) }
+  }
+  img.onerror = () => { uni.showToast({ title: '图片加载失败', icon: 'none' }); processing.value = false }
+  img.src = imagePath.value
+  // #endif
+}
+
+const saveImage = () => {
+  if (!watermarkedPath.value) return
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  uni.saveImageToPhotosAlbum({ filePath: watermarkedPath.value, success: () => { uni.showToast({ title: '保存成功', icon: 'success' }) }, fail: () => { uni.showToast({ title: '保存失败', icon: 'none' }) } })
+  // #endif
+  // #ifdef H5
+  const a = document.createElement('a'); a.href = watermarkedPath.value; a.download = `watermarked_${Date.now()}.jpg`; a.click(); uni.showToast({ title: '下载成功', icon: 'success' })
+  // #endif
+}
+
+const reset = () => {
+  imagePath.value = ''; previewPath.value = ''; watermarkedPath.value = ''; imgWidth.value = 0; imgHeight.value = 0
+  watermarkText.value = 'LightPic'; fontSize.value = 36; opacity.value = 70; rotation.value = 0
+  selectedPosition.value = 4; selectedColor.value = 0; selectedFont.value = 0; showCustom.value = false; customHex.value = '#FFFFFF'
+}
+
+const addToRecent = (n: string, d: string) => { addRecent(watermarkedPath.value, n, d) }
+
+function onShareAppMessage() {
+  return { title: 'LightPic 水印工具', imageUrl: watermarkedPath.value }
+}
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+  return { title: 'LightPic 水印工具' }
+}
+// #endif
+</script>
+
+<style>
+.container { min-height: 100vh; background-color: #F8FAFC; padding: 24rpx; }
+.section { margin-bottom: 24rpx; }
+
+.upload-area {
+  background-color: #FFFFFF; border-radius: 16rpx; padding: 80rpx 48rpx;
+  display: flex; flex-direction: column; align-items: center; border: 2rpx dashed #CBD5E1;
+}
+.upload-icon { font-size: 64rpx; color: #0D9488; margin-bottom: 16rpx; }
+.upload-text { font-size: 32rpx; color: #0F172A; margin-bottom: 8rpx; }
+.upload-hint { font-size: 24rpx; color: #94A3B8; }
+
+.preview-card {
+  position: relative; background-color: #FFFFFF; border-radius: 16rpx;
+  padding: 20rpx; margin-bottom: 20rpx;
+}
+.preview-image { width: 100%; height: 360rpx; border-radius: 12rpx; background-color: #F1F5F9; }
+.preview-badge {
+  position: absolute; top: 28rpx; right: 28rpx;
+  background-color: rgba(13,148,136,0.85); border-radius: 8rpx; padding: 4rpx 12rpx;
+}
+.badge-text { font-size: 18rpx; color: #FFFFFF; }
+
+.settings-card {
+  background-color: #FFFFFF; border-radius: 16rpx; padding: 28rpx; margin-bottom: 20rpx;
+}
+
+.group { margin-bottom: 28rpx; }
+.group:last-child { margin-bottom: 0; }
+.group-title {
+  font-size: 26rpx; color: #0F172A; font-weight: 600; display: block;
+  margin-bottom: 14rpx; padding-left: 10rpx; border-left: 5rpx solid #0D9488;
+}
+
+.input {
+  width: 100%; height: 76rpx; background-color: #F1F5F9; border-radius: 10rpx;
+  padding: 0 20rpx; font-size: 28rpx; color: #0F172A; box-sizing: border-box;
+}
+
+/* === 通用行 === */
+.hbox { display: flex; flex-direction: row; align-items: center; }
+.wrap { flex-wrap: wrap; }
+.mb6 { margin-bottom: 6rpx; }
+
+/* === 字体 === */
+.chip {
+  padding: 10rpx 22rpx; background-color: #F1F5F9; border-radius: 8rpx;
+  border: 2rpx solid transparent; margin-right: 10rpx; margin-bottom: 6rpx;
+}
+.chip.on { background-color: #CCFBF1; border-color: #0D9488; }
+.chip text { font-size: 24rpx; color: #334155; }
+.chip.on text { color: #0D9488; font-weight: 500; }
+
+/* === 滑块行 === */
+.slider-box {
+  background-color: #F8FAFC; border-radius: 10rpx; padding: 6rpx 14rpx; margin-bottom: 6rpx;
+}
+.sl { font-size: 24rpx; color: #64748B; width: 52rpx; flex-shrink: 0; }
+.sld { flex: 1; margin: 0 6rpx; }
+.sv { font-size: 22rpx; color: #0D9488; font-weight: 600; width: 48rpx; text-align: right; flex-shrink: 0; }
+
+/* === 颜色 === */
+.gl { font-size: 24rpx; color: #64748B; display: block; margin-bottom: 8rpx; }
+.dot {
+  width: 40rpx; height: 40rpx; border-radius: 50%; border: 3rpx solid transparent;
+  margin-right: 10rpx; margin-bottom: 6rpx; flex-shrink: 0;
+}
+.dot.on { border-color: #0D9488; }
+.dot-add {
+  background-color: #F1F5F9; display: flex; justify-content: center; align-items: center;
+  border-style: dashed; border-color: #CBD5E1;
+}
+.dot-add.on { border-color: #0D9488; border-style: solid; }
+
+.hex-line { display: flex; align-items: center; margin-top: 6rpx; }
+.hex-input {
+  flex: 1; height: 60rpx; background-color: #F1F5F9; border-radius: 8rpx;
+  padding: 0 14rpx; font-size: 24rpx; color: #0F172A;
+}
+.hex-preview {
+  width: 32rpx; height: 32rpx; border-radius: 4rpx; border: 2rpx solid #E2E8F0; margin-left: 10rpx; flex-shrink: 0;
+}
+
+.pos-grid { display: flex; flex-direction: column; }
+.pos-row { display: flex; flex-direction: row; }
+.pcell {
+  width: 68rpx; height: 68rpx; background-color: #F1F5F9; border-radius: 10rpx;
+  display: flex; justify-content: center; align-items: center; margin-right: 6rpx;
+}
+.pos-row .pcell:last-child { margin-right: 0; }
+.pcell:nth-child(n+4) { margin-bottom: 0; }
+.pcell.active { background-color: #0D9488; }
+.pcell text { font-size: 26rpx; color: #64748B; }
+.pcell.active text { color: #FFFFFF; }
+
+.btn-row { display: flex; }
+.btn-row .btn1 { margin-left: 20rpx; }
+.btn {
+  flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx;
+  font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0;
+}
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+.btn2 { background-color: #F1F5F9; color: #0F172A; }
+.btn2:active { background-color: #E2E8F0; }
+.full { width: 100%; margin-top: 20rpx; }
+
+.result-section { margin-top: 20rpx; }
+.result-card { background-color: #FFFFFF; border-radius: 16rpx; padding: 28rpx; }
+.result-title { font-size: 30rpx; color: #0F172A; font-weight: 600; margin-bottom: 20rpx; display: block; }
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+.btn-row { display: flex; }
+.result-image { width: 100%; height: 360rpx; border-radius: 12rpx; background-color: #F1F5F9; }
+
+.hidden-canvas { position: fixed; left: -9999px; top: -9999px; width: 1000px; height: 1000px; }
+</style>

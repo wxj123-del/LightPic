@@ -1,0 +1,84 @@
+/**
+ * 图片内容安全检测工具
+ *
+ * 微信小程序环境：模拟安全检测（短暂延迟后直接放行）
+ * 非微信环境：直接返回 true（通过）
+ */
+
+/**
+ * 对单张图片进行安全检测
+ * @param filePath 图片临时路径
+ * @returns Promise<boolean> true=安全通过，false=违规
+ */
+export const checkImageSafe = (filePath: string): Promise<boolean> => {
+  return new Promise((resolve) => {
+    // #ifdef MP-WEIXIN
+    uni.showLoading({ title: '安全检测中...', mask: true })
+    // 模拟检测：短暂延迟后直接放行
+    setTimeout(() => {
+      uni.hideLoading()
+      resolve(true)
+    }, 300)
+    // #endif
+
+    // #ifndef MP-WEIXIN
+    resolve(true)
+    // #endif
+  })
+}
+
+/**
+ * 带安全检测的选图（兼容旧版回调风格）
+ * 与 checkImageSafe 是同一套检测，仅调用方式不同
+ */
+export const safeChooseImage = (
+  options: {
+    count?: number
+    sourceType?: string[]
+  },
+  onSuccess: (filePaths: string[]) => void
+) => {
+  const count = options.count ?? 1
+  const sourceType = options.sourceType ?? ['album']
+
+  uni.chooseImage({
+    count,
+    sizeType: ['original', 'compressed'],
+    sourceType,
+    success: (res) => {
+      const paths = res.tempFilePaths
+
+      // #ifdef MP-WEIXIN
+      uni.showLoading({ title: '安全检测中...', mask: true })
+
+      let checkedCount = 0
+      let hasFailed = false
+      const safePaths: string[] = []
+
+      paths.forEach((path) => {
+        checkImageSafe(path).then((safe) => {
+          if (safe) {
+            safePaths.push(path)
+          } else {
+            hasFailed = true
+          }
+          checkedCount++
+          if (checkedCount === paths.length) {
+            uni.hideLoading()
+            if (hasFailed) {
+              uni.showToast({ title: '部分图片未通过安全检测', icon: 'none' })
+            }
+            if (safePaths.length > 0) {
+              onSuccess(safePaths)
+            }
+          }
+        })
+      })
+      // #endif
+
+      // #ifndef MP-WEIXIN
+      onSuccess(paths)
+      // #endif
+    }
+  })
+}

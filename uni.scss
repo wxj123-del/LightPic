@@ -1,0 +1,52 @@
+// LightPic 全局样式变量
+// 配色方案B：青绿系
+
+// 主色调
+$primary: #0D9488;
+$primary-light: #14B8A6;
+$primary-dark: #0F766E;
+
+// 背景色
+$bg-primary: #F8FAFC;
+$bg-white: #FFFFFF;
+$bg-gray: #F1F5F9;
+
+// 文字色
+$text-primary: #0F172A;
+$text-secondary: #64748B;
+$text-tertiary: #94A3B8;
+$text-white: #FFFFFF;
+
+// 边框色
+$border-light: #E2E8F0;
+$border-medium: #CBD5E1;
+
+// 阴影
+$shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.06);
+$shadow-md: 0 4rpx 16rpx rgba(0, 0, 0, 0.08);
+$shadow-lg: 0 8rpx 32rpx rgba(0, 0, 0, 0.12);
+
+// 圆角
+$radius-sm: 8rpx;
+$radius-md: 12rpx;
+$radius-lg: 16rpx;
+$radius-xl: 24rpx;
+
+// 间距
+$spacing-xs: 8rpx;
+$spacing-sm: 16rpx;
+$spacing-md: 24rpx;
+$spacing-lg: 32rpx;
+$spacing-xl: 48rpx;
+
+// 字体大小
+$font-xs: 22rpx;
+$font-sm: 24rpx;
+$font-base: 28rpx;
+$font-md: 32rpx;
+$font-lg: 36rpx;
+$font-xl: 48rpx;
+
+// 安全区域
+$safe-area-top: env(safe-area-inset-top);
+$safe-area-bottom: env(safe-area-inset-bottom);

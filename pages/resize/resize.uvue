@@ -1,0 +1,349 @@
+<template>
+	<view class="container">
+		<view class="section" v-if="!imagePath">
+			<view class="upload-area" @click="chooseImage">
+				<text class="upload-icon">+</text>
+				<text class="upload-text">点击选择图片</text>
+				<text class="upload-hint">支持自定义像素大小</text>
+			</view>
+		</view>
+
+		<view class="section" v-else>
+			<view class="preview-card">
+				<image class="preview-image" :src="imagePath" mode="aspectFit" @load="onImageLoad" />
+				<view class="image-info">
+					<text class="info-label">原图尺寸</text>
+					<text class="info-value">{{ originalWidth }} x {{ originalHeight }} px</text>
+				</view>
+			</view>
+
+			<view class="settings-card">
+				<text class="settings-title">目标尺寸</text>
+
+				<!-- 预设比例行 -->
+				<view class="hbox wrap mb8">
+					<view v-for="(item, index) in presets" :key="index"
+						class="preset-item"
+						:class="{ active: selectedPreset === index }"
+						@click="selectPreset(index)">
+						<text class="preset-name">{{ item.name }}</text>
+						<text class="preset-ratio">{{ item.ratio }}</text>
+					</view>
+				</view>
+
+				<!-- 宽高输入行 -->
+				<view class="hbox mb8">
+					<view class="input-group flex1">
+						<text class="input-label">宽度</text>
+						<view class="hbox input-wrap">
+							<input class="input" type="number" v-model="targetWidth"
+								placeholder="宽度" @input="onWidthInput" />
+							<text class="input-unit">px</text>
+						</view>
+					</view>
+					<text class="input-sep">×</text>
+					<view class="input-group flex1">
+						<text class="input-label">高度</text>
+						<view class="hbox input-wrap">
+							<input class="input" type="number" v-model="targetHeight"
+								placeholder="高度" @input="onHeightInput" />
+							<text class="input-unit">px</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- 锁定比例 -->
+				<view class="lock-bar" @click="toggleLock">
+					<text class="lock-icon">{{ lockRatio ? '🔒' : '🔓' }}</text>
+					<text class="lock-text">{{ lockRatio ? '已锁定比例' : '未锁定比例' }}</text>
+				</view>
+			</view>
+
+			<view class="btn-row">
+				<button class="btn btn2" @click="reset">重新选择</button>
+				<button class="btn btn1" @click="resizeImage" :loading="processing">开始调整</button>
+			</view>
+		</view>
+
+		<view class="result-section" v-if="resizedPath">
+			<view class="result-card">
+				<text class="result-title">调整完成</text>
+				<image class="result-image" :src="resizedPath" mode="aspectFit" />
+				<view class="result-info">
+					<view class="result-item">
+						<text class="result-label">原尺寸</text>
+						<text class="result-value">{{ originalWidth }}×{{ originalHeight }}</text>
+					</view>
+					<text class="result-arrow">→</text>
+					<view class="result-item">
+						<text class="result-label">调整后</text>
+						<text class="result-value highlight">{{ targetWidth }}×{{ targetHeight }}</text>
+					</view>
+				</view>
+				<view class="share-hint"><text>已保存的图片可发布到朋友圈</text></view>
+				<view class="btn-row">
+					<!-- #ifdef MP-WEIXIN -->
+					<button class="btn btn1" style="margin-right:12rpx" open-type="share">分享好友</button>
+					<!-- #endif -->
+					<button class="btn btn1" @click="saveImage">保存相册</button>
+				</view>
+			</view>
+		</view>
+
+		<canvas canvas-id="resizeCanvas" id="resizeCanvas" type="2d" class="hidden-canvas"></canvas>
+	</view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+const checkImageSecurity = (filePath: string, callback: (safe: boolean) => void) => {
+	// #ifdef MP-WEIXIN
+	checkImageSafe(filePath).then((safe) => { callback(safe) }).catch(() => { callback(false) })
+	// #endif
+	// #ifndef MP-WEIXIN
+	callback(true)
+	// #endif
+}
+
+const imagePath = ref('')
+const originalWidth = ref(0)
+const originalHeight = ref(0)
+const targetWidth = ref('')
+const targetHeight = ref('')
+const lockRatio = ref(true)
+const processing = ref(false)
+const resizedPath = ref('')
+const selectedPreset = ref(-1)
+
+const presets = ref([
+	{ name: '1:1', ratio: '正方形', width: 1, height: 1 },
+	{ name: '4:3', ratio: '标准屏', width: 4, height: 3 },
+	{ name: '16:9', ratio: '宽屏', width: 16, height: 9 },
+	{ name: '3:4', ratio: '小红书', width: 3, height: 4 },
+	{ name: '9:16', ratio: '手机竖屏', width: 9, height: 16 },
+	{ name: '自由', ratio: '自定义', width: 0, height: 0 }
+])
+
+const chooseImage = () => {
+	uni.chooseImage({
+		count: 1, sizeType: ['original'], sourceType: ['album'],
+		success: (res) => {
+			const path = res.tempFilePaths[0]
+			// #ifdef MP-WEIXIN
+			checkImageSecurity(path, (safe) => {
+				if (safe) { imagePath.value = path; resizedPath.value = ''; selectedPreset.value = -1 }
+			})
+			// #endif
+			// #ifndef MP-WEIXIN
+			imagePath.value = path; resizedPath.value = ''; selectedPreset.value = -1
+			// #endif
+		}
+	})
+}
+
+const onImageLoad = (e: { detail: { width: number; height: number } }) => {
+	originalWidth.value = e.detail.width
+	originalHeight.value = e.detail.height
+	targetWidth.value = String(e.detail.width)
+	targetHeight.value = String(e.detail.height)
+}
+
+const selectPreset = (index: number) => {
+	selectedPreset.value = index
+	const preset = presets.value[index]
+	if (preset.width === 0) return
+	const ratio = originalWidth.value / originalHeight.value
+	const presetRatio = preset.width / preset.height
+	if (ratio > presetRatio) {
+		targetHeight.value = String(originalHeight.value)
+		targetWidth.value = String(Math.round(originalHeight.value * presetRatio))
+	} else {
+		targetWidth.value = String(originalWidth.value)
+		targetHeight.value = String(Math.round(originalWidth.value / presetRatio))
+	}
+}
+
+const onWidthInput = () => {
+	if (!lockRatio.value || !originalWidth.value) return
+	const w = parseInt(targetWidth.value) || 0
+	if (w > 0 && originalWidth.value > 0) {
+		targetHeight.value = String(Math.round(w * (originalHeight.value / originalWidth.value)))
+	}
+}
+
+const onHeightInput = () => {
+	if (!lockRatio.value || !originalHeight.value) return
+	const h = parseInt(targetHeight.value) || 0
+	if (h > 0 && originalHeight.value > 0) {
+		targetWidth.value = String(Math.round(h * (originalWidth.value / originalHeight.value)))
+	}
+}
+
+const toggleLock = () => { lockRatio.value = !lockRatio.value }
+
+const resizeImage = () => {
+	if (!imagePath.value) return
+	const w = parseInt(targetWidth.value); const h = parseInt(targetHeight.value)
+	if (!w || !h || w <= 0 || h <= 0) { uni.showToast({ title: '请输入有效的尺寸', icon: 'none' }); return }
+	processing.value = true
+
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.createSelectorQuery().select('#resizeCanvas').fields({ node: true, size: true }).exec((res) => {
+		const canvas = res[0].node; if (!canvas) { uni.showToast({ title: 'Canvas初始化失败', icon: 'none' }); processing.value = false; return }
+		const ctx = canvas.getContext('2d'); canvas.width = w; canvas.height = h
+		const img = canvas.createImage()
+		img.onload = () => {
+			ctx.drawImage(img, 0, 0, w, h)
+			uni.canvasToTempFilePath({ canvas, success: (r) => { resizedPath.value = r.tempFilePath; processing.value = false; addToRecent('像素调节', `${originalWidth.value}×${originalHeight.value} → ${w}×${h}`) }, fail: () => { uni.showToast({ title: '调整失败', icon: 'none' }); processing.value = false } })
+		}
+		img.src = imagePath.value
+	})
+	// #endif
+
+	// #ifdef H5
+	const img = new Image()
+	img.crossOrigin = 'anonymous'
+	img.onload = () => {
+		const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
+		const ctx = canvas.getContext('2d')
+		if (ctx) { ctx.drawImage(img, 0, 0, w, h); resizedPath.value = canvas.toDataURL('image/jpeg', 0.9); processing.value = false; addToRecent('像素调节', `${originalWidth.value}×${originalHeight.value} → ${w}×${h}`) }
+	}
+	img.src = imagePath.value
+	// #endif
+}
+
+const saveImage = () => {
+	if (!resizedPath.value) return
+	// #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+	uni.saveImageToPhotosAlbum({ filePath: resizedPath.value, success: () => { uni.showToast({ title: '保存成功', icon: 'success' }) }, fail: () => { uni.showToast({ title: '保存失败', icon: 'none' }) } })
+	// #endif
+	// #ifdef H5
+	const a = document.createElement('a'); a.href = resizedPath.value; a.download = `resized_${targetWidth.value}x${targetHeight.value}_${Date.now()}.jpg`; a.click(); uni.showToast({ title: '下载成功', icon: 'success' })
+	// #endif
+}
+
+const reset = () => {
+	imagePath.value = ''; originalWidth.value = 0; originalHeight.value = 0
+	targetWidth.value = ''; targetHeight.value = ''; resizedPath.value = ''; selectedPreset.value = -1
+}
+
+const addToRecent = (n: string, d: string) => { addRecent(resizedPath.value, n, d) }
+
+function onShareAppMessage() {
+  return { title: 'LightPic 像素调节', imageUrl: resizedPath.value }
+}
+
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+  return { title: 'LightPic 像素调节' }
+}
+// #endif
+</script>
+
+<style>
+.container { min-height: 100vh; background-color: #F8FAFC; padding: 24rpx; }
+.section { margin-bottom: 24rpx; }
+
+/* 通用行 */
+.hbox { display: flex; flex-direction: row; align-items: center; }
+.wrap { flex-wrap: wrap; }
+.flex1 { flex: 1; }
+.mb8 { margin-bottom: 16rpx; }
+
+/* 上传 */
+.upload-area {
+	background-color: #FFFFFF; border-radius: 16rpx; padding: 80rpx 48rpx;
+	display: flex; flex-direction: column; align-items: center; border: 2rpx dashed #CBD5E1;
+}
+.upload-icon { font-size: 64rpx; color: #0D9488; margin-bottom: 16rpx; }
+.upload-text { font-size: 32rpx; color: #0F172A; margin-bottom: 8rpx; }
+.upload-hint { font-size: 24rpx; color: #94A3B8; }
+
+/* 预览 */
+.preview-card {
+	background-color: #FFFFFF; border-radius: 16rpx; padding: 20rpx; margin-bottom: 20rpx;
+}
+.preview-image { width: 100%; height: 360rpx; border-radius: 12rpx; background-color: #F1F5F9; }
+.image-info {
+	display: flex; justify-content: space-between; align-items: center;
+	margin-top: 20rpx; padding-top: 16rpx; border-top: 1rpx solid #F1F5F9;
+}
+.info-label { font-size: 24rpx; color: #64748B; }
+.info-value { font-size: 26rpx; color: #0F172A; font-weight: 500; }
+
+/* 设置卡片 */
+.settings-card {
+	background-color: #FFFFFF; border-radius: 16rpx; padding: 28rpx; margin-bottom: 20rpx;
+}
+.settings-title {
+	font-size: 28rpx; color: #0F172A; font-weight: 600; display: block; margin-bottom: 16rpx;
+}
+
+/* 预设 */
+.preset-item {
+	background-color: #F1F5F9; border-radius: 10rpx; padding: 14rpx 18rpx;
+	display: flex; flex-direction: column; align-items: center;
+	margin-right: 12rpx; margin-bottom: 8rpx;
+}
+.preset-item.active { background-color: #0D9488; }
+.preset-name { font-size: 24rpx; color: #0F172A; font-weight: 500; }
+.preset-item.active .preset-name { color: #FFFFFF; }
+.preset-ratio { font-size: 18rpx; color: #64748B; margin-top: 2rpx; }
+.preset-item.active .preset-ratio { color: rgba(255,255,255,0.8); }
+
+/* 输入 */
+.input-group { }
+.input-label { font-size: 22rpx; color: #64748B; display: block; margin-bottom: 6rpx; }
+.input-wrap {
+	background-color: #F1F5F9; border-radius: 10rpx; padding: 0 16rpx; height: 76rpx;
+}
+.input {
+	flex: 1; font-size: 30rpx; color: #0F172A; text-align: center; height: 100%;
+}
+.input-unit { font-size: 22rpx; color: #94A3B8; flex-shrink: 0; }
+.input-sep { font-size: 30rpx; color: #64748B; margin: 0 12rpx; align-self: flex-end; padding-bottom: 14rpx; }
+
+/* 锁定 */
+.lock-bar {
+	display: flex; align-items: center; justify-content: center;
+	padding: 14rpx; background-color: #F8FAFC; border-radius: 10rpx; margin-top: 8rpx;
+}
+.lock-icon { font-size: 28rpx; margin-right: 8rpx; }
+.lock-text { font-size: 24rpx; color: #64748B; }
+
+/* 按钮 */
+.btn-row { display: flex; }
+.btn-row .btn1 { margin-left: 20rpx; }
+.btn {
+	flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx;
+	font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0;
+}
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+.btn2 { background-color: #F1F5F9; color: #0F172A; }
+.btn2:active { background-color: #E2E8F0; }
+.full { width: 100%; margin-top: 20rpx; }
+
+/* 结果 */
+.result-section { margin-top: 20rpx; }
+.result-card { background-color: #FFFFFF; border-radius: 16rpx; padding: 28rpx; }
+.result-title { font-size: 30rpx; color: #0F172A; font-weight: 600; margin-bottom: 20rpx; display: block; }
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+.btn-row { display: flex; }
+.result-image { width: 100%; height: 300rpx; border-radius: 12rpx; background-color: #F1F5F9; margin-bottom: 20rpx; }
+.result-info {
+	display: flex; justify-content: space-around; align-items: center;
+	padding: 20rpx; background-color: #F8FAFC; border-radius: 10rpx; margin-bottom: 20rpx;
+}
+.result-item { display: flex; flex-direction: column; align-items: center; }
+.result-label { font-size: 22rpx; color: #64748B; margin-bottom: 6rpx; }
+.result-value { font-size: 26rpx; color: #0F172A; font-weight: 600; }
+.highlight { color: #0D9488; }
+.result-arrow { font-size: 32rpx; color: #94A3B8; }
+
+.hidden-canvas { position: fixed; left: -9999px; top: -9999px; width: 1000px; height: 1000px; }
+</style>

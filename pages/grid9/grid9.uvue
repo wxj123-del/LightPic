@@ -1,0 +1,518 @@
+<template>
+  <view class="container">
+    <!-- 选择图片 -->
+    <view class="section" v-if="!imagePath">
+      <view class="upload-area" @click="chooseImage">
+        <text class="upload-icon">+</text>
+        <text class="upload-text">点击选择图片</text>
+        <text class="upload-hint">自动切割为9张朋友圈九宫格</text>
+      </view>
+    </view>
+
+    <!-- 预览和切割 -->
+    <view class="section" v-else>
+      <view class="preview-card">
+        <text class="preview-title">切割预览</text>
+        <view class="grid9-preview">
+          <view class="grid9-row" v-for="row in 3" :key="row">
+            <view 
+              class="grid9-cell" 
+              v-for="col in 3" 
+              :key="col"
+              :style="{ backgroundImage: `url(${imagePath})`, backgroundPosition: getBgPosition(row, col) }"
+            >
+              <text class="cell-number">{{ (row - 1) * 3 + col }}</text>
+            </view>
+          </view>
+        </view>
+        <text class="preview-hint">点击图片查看切割效果</text>
+      </view>
+
+      <!-- 操作按钮 -->
+      <view class="action-btns">
+        <button class="btn-secondary" @click="reset">重新选择</button>
+        <button class="btn-primary" @click="cutGrid9" :loading="processing">开始切割</button>
+      </view>
+    </view>
+
+    <!-- 切割结果 -->
+    <view class="result-section" v-if="gridImages.length > 0">
+      <view class="result-card">
+        <text class="result-title">切割完成 ({{ gridImages.length }}张)</text>
+        <view class="grid9-result">
+          <view class="grid9-row" v-for="row in 3" :key="row">
+            <image 
+              v-for="col in 3" 
+              :key="col"
+              class="grid9-result-cell"
+              :src="gridImages[(row - 1) * 3 + col - 1]"
+              mode="aspectFill"
+              @click="previewImage((row - 1) * 3 + col - 1)"
+            />
+          </view>
+        </view>
+        <view class="share-hint"><text>已保存的图片可发布到朋友圈</text></view>
+        <view class="btn-row">
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="btn btn1" style="margin-right:12rpx" open-type="share">分享好友</button>
+          <!-- #endif -->
+          <button class="btn btn1" @click="saveAllImages">保存相册</button>
+        </view>
+      </view>
+    </view>
+
+    <!-- 隐藏的canvas用于切割 -->
+    <canvas 
+      canvas-id="grid9Canvas" 
+      id="grid9Canvas"
+      type="2d"
+      class="hidden-canvas"
+    ></canvas>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+/**
+ * 内容安全合规：通过 secCheck 工具进行图片安全检测
+ */
+const checkImageSecurity = (filePath: string, callback: (safe: boolean) => void) => {
+  // #ifdef MP-WEIXIN
+  checkImageSafe(filePath).then((safe) => {
+    callback(safe)
+  }).catch(() => {
+    callback(false)
+  })
+  // #endif
+  // #ifndef MP-WEIXIN
+  callback(true)
+  // #endif
+}
+
+const imagePath = ref('')
+const imgWidth = ref(0)
+const imgHeight = ref(0)
+const processing = ref(false)
+const gridImages = ref<string[]>([])
+
+// 选择图片
+const chooseImage = () => {
+  uni.chooseImage({
+    count: 1,
+    sizeType: ['original'],
+    sourceType: ['album'],
+    success: (res) => {
+      const path = res.tempFilePaths[0]
+      // #ifdef MP-WEIXIN
+      checkImageSecurity(path, (safe) => {
+        if (safe) {
+          imagePath.value = path
+          gridImages.value = []
+          getImageInfo(path)
+        }
+      })
+      // #endif
+      // #ifndef MP-WEIXIN
+      imagePath.value = path
+      gridImages.value = []
+      getImageInfo(path)
+      // #endif
+    }
+  })
+}
+
+// 获取图片信息
+const getImageInfo = (path: string) => {
+  uni.getImageInfo({
+    src: path,
+    success: (res) => {
+      imgWidth.value = res.width
+      imgHeight.value = res.height
+    }
+  })
+}
+
+// 获取背景位置
+const getBgPosition = (row: number, col: number): string => {
+  const x = (col - 1) * 33.33
+  const y = (row - 1) * 33.33
+  return `${x}% ${y}%`
+}
+
+// 切割九宫格
+const cutGrid9 = async () => {
+  if (!imagePath.value) return
+  
+  processing.value = true
+  gridImages.value = new Array(9).fill('')
+  
+  // 获取图片尺寸
+  await new Promise<void>((resolve) => {
+    uni.getImageInfo({
+      src: imagePath.value,
+      success: (res) => {
+        imgWidth.value = res.width
+        imgHeight.value = res.height
+        resolve()
+      }
+    })
+  })
+  
+  const cellWidth = Math.floor(imgWidth.value / 3)
+  const cellHeight = Math.floor(imgHeight.value / 3)
+  
+  // 切割9张图
+  const promises: Promise<void>[] = []
+  
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      promises.push(cutCell(row, col, cellWidth, cellHeight))
+    }
+  }
+  
+  await Promise.all(promises)
+  
+  processing.value = false
+  
+  // 过滤掉空值
+  gridImages.value = gridImages.value.filter(img => img)
+  
+  if (gridImages.value.length === 9) {
+    addToRecent('九宫格切割', `原图 ${imgWidth.value}×${imgHeight.value}`)
+    uni.showToast({ title: '切割完成', icon: 'success' })
+  }
+}
+
+// 切割单个格子
+const cutCell = (row: number, col: number, cellWidth: number, cellHeight: number): Promise<void> => {
+  return new Promise((resolve) => {
+    const x = col * cellWidth
+    const y = row * cellHeight
+    const index = row * 3 + col
+    
+    // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+    const query = uni.createSelectorQuery()
+    query.select('#grid9Canvas').fields({ node: true, size: true }).exec((res) => {
+      const canvas = res[0].node
+      if (!canvas) {
+        resolve()
+        return
+      }
+      
+      const ctx = canvas.getContext('2d')
+      canvas.width = cellWidth
+      canvas.height = cellHeight
+      
+      const img = canvas.createImage()
+      img.onload = () => {
+        ctx.drawImage(img, x, y, cellWidth, cellHeight, 0, 0, cellWidth, cellHeight)
+        uni.canvasToTempFilePath({
+          canvas: canvas,
+          success: (res) => {
+            gridImages.value[index] = res.tempFilePath
+            resolve()
+          },
+          fail: () => {
+            resolve()
+          }
+        })
+      }
+      img.src = imagePath.value
+    })
+    // #endif
+    
+    // #ifdef H5
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = cellWidth
+      canvas.height = cellHeight
+      const ctx2d = canvas.getContext('2d')
+      if (ctx2d) {
+        ctx2d.drawImage(img, x, y, cellWidth, cellHeight, 0, 0, cellWidth, cellHeight)
+        gridImages.value[index] = canvas.toDataURL('image/jpeg', 0.95)
+      }
+      resolve()
+    }
+    img.src = imagePath.value
+    // #endif
+  })
+}
+
+// 预览图片
+const previewImage = (index: number) => {
+  uni.previewImage({
+    urls: gridImages.value,
+    current: gridImages.value[index]
+  })
+}
+
+// 保存所有图片
+const saveAllImages = async () => {
+  if (gridImages.value.length === 0) return
+  
+  let successCount = 0
+  
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  for (let i = 0; i < gridImages.value.length; i++) {
+    try {
+      await new Promise<void>((resolve) => {
+        uni.saveImageToPhotosAlbum({
+          filePath: gridImages.value[i],
+          success: () => {
+            successCount++
+            resolve()
+          },
+          fail: () => {
+            resolve()
+          }
+        })
+      })
+    } catch (e) {
+      console.error('保存失败', e)
+    }
+  }
+  // #endif
+  
+  // #ifdef H5
+  for (let i = 0; i < gridImages.value.length; i++) {
+    const link = document.createElement('a')
+    link.href = gridImages.value[i]
+    link.download = `grid9_${i + 1}_${Date.now()}.jpg`
+    link.click()
+    successCount++
+  }
+  // #endif
+  
+  uni.showToast({ 
+    title: `已保存 ${successCount}/9 张`, 
+    icon: 'success' 
+  })
+}
+
+// 重置
+const reset = () => {
+  imagePath.value = ''
+  imgWidth.value = 0
+  imgHeight.value = 0
+  gridImages.value = []
+}
+
+// 添加到最近记录
+const addToRecent = (name: string, desc: string) => {
+  addRecent(gridImages.value[0] || imagePath.value, name, desc)
+}
+
+// 分享
+function onShareAppMessage() {
+  return { title: 'LightPic 九宫格切割', imageUrl: gridImages.value[0] || '' }
+}
+
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+  return { title: 'LightPic 九宫格切割' }
+}
+// #endif
+</script>
+
+<style>
+.container {
+  min-height: 100vh;
+  background-color: #F8FAFC;
+  padding: 24rpx;
+}
+
+.section {
+  margin-bottom: 24rpx;
+}
+
+/* 上传区域 */
+.upload-area {
+  background-color: #FFFFFF;
+  border-radius: 16rpx;
+  padding: 80rpx 48rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 2rpx dashed #CBD5E1;
+}
+
+.upload-icon {
+  font-size: 64rpx;
+  color: #0D9488;
+  margin-bottom: 16rpx;
+}
+
+.upload-text {
+  font-size: 32rpx;
+  color: #0F172A;
+  margin-bottom: 8rpx;
+}
+
+.upload-hint {
+  font-size: 24rpx;
+  color: #94A3B8;
+}
+
+/* 预览卡片 */
+.preview-card {
+  background-color: #FFFFFF;
+  border-radius: 16rpx;
+  padding: 32rpx;
+  margin-bottom: 24rpx;
+}
+
+.preview-title {
+  font-size: 30rpx;
+  color: #0F172A;
+  font-weight: 600;
+  margin-bottom: 24rpx;
+  display: block;
+}
+
+.grid9-preview {
+  border-radius: 12rpx;
+  overflow: hidden;
+  border: 2rpx solid #E2E8F0;
+}
+
+.grid9-row {
+  display: flex;
+  flex-direction: row;
+}
+
+.grid9-cell {
+  width: calc(100% / 3);
+  aspect-ratio: 1;
+  background-size: 300% 300%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-right: 2rpx solid rgba(255, 255, 255, 0.5);
+  border-bottom: 2rpx solid rgba(255, 255, 255, 0.5);
+}
+
+.grid9-cell:nth-child(3) {
+  border-right: none;
+}
+
+.grid9-row:last-child .grid9-cell {
+  border-bottom: none;
+}
+
+.cell-number {
+  font-size: 36rpx;
+  color: #FFFFFF;
+  font-weight: bold;
+  text-shadow: 0 2rpx 4rpx rgba(0, 0, 0, 0.3);
+}
+
+.preview-hint {
+  font-size: 24rpx;
+  color: #94A3B8;
+  text-align: center;
+  margin-top: 16rpx;
+  display: block;
+}
+
+/* 操作按钮 */
+.action-btns {
+  display: flex;
+  gap: 24rpx;
+}
+
+.btn-primary {
+  flex: 1;
+  background-color: #0D9488;
+  color: #FFFFFF;
+  border-radius: 12rpx;
+  padding: 28rpx 0;
+  font-size: 30rpx;
+  font-weight: 500;
+  border: none;
+}
+
+.btn-primary:active {
+  background-color: #0F766E;
+}
+
+.btn-secondary {
+  flex: 1;
+  background-color: #F1F5F9;
+  color: #0F172A;
+  border-radius: 12rpx;
+  padding: 28rpx 0;
+  font-size: 30rpx;
+  font-weight: 500;
+  border: none;
+}
+
+.btn-secondary:active {
+  background-color: #E2E8F0;
+}
+
+.btn-full {
+  width: 100%;
+  margin-top: 24rpx;
+}
+
+/* 结果区域 */
+.result-section {
+  margin-top: 24rpx;
+}
+
+.result-card {
+  background-color: #FFFFFF;
+  border-radius: 16rpx;
+  padding: 32rpx;
+}
+
+.result-title {
+  font-size: 32rpx;
+  color: #0F172A;
+  font-weight: 600;
+  margin-bottom: 24rpx;
+  display: block;
+}
+
+.grid9-result {
+  border-radius: 12rpx;
+  overflow: hidden;
+  border: 2rpx solid #E2E8F0;
+}
+
+.grid9-result-cell {
+  width: calc(100% / 3);
+  aspect-ratio: 1;
+  border-right: 2rpx solid #E2E8F0;
+  border-bottom: 2rpx solid #E2E8F0;
+}
+
+.grid9-result-cell:nth-child(3) {
+  border-right: none;
+}
+
+.grid9-result .grid9-row:last-child .grid9-result-cell {
+  border-bottom: none;
+}
+
+/* 隐藏canvas */
+.hidden-canvas {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1000px;
+  height: 1000px;
+}
+
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+.btn-row { display: flex; }
+.btn { flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx; font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0; }
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+</style>

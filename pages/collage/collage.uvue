@@ -1,0 +1,578 @@
+<template>
+  <view class="container">
+    <view class="section" v-if="selectedImages.length === 0">
+      <view class="upload-area" @click="chooseImages">
+        <text class="upload-icon">+</text>
+        <text class="upload-text">点击选择图片</text>
+        <text class="upload-hint">选择 2-9 张图片进行拼图</text>
+      </view>
+    </view>
+
+    <view class="section" v-else>
+
+      <!-- 模板 -->
+      <view class="card">
+        <text class="card-title">选择模板</text>
+        <view class="hbox wrap">
+          <view v-for="(tpl, i) in templates" :key="i"
+            class="tpl" :class="{ on: selectedTemplate === i }"
+            @click="selectTemplate(i)">
+            <text class="tpl-n">{{ tpl.name }}</text>
+            <text class="tpl-c">{{ tpl.min }}-{{ tpl.max }}张</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 拼图区 -->
+      <view class="card">
+        <view class="cp-wrap" :style="cpStyle"
+          @touchstart="onDsStart"
+          @touchmove.prevent="onDsMove"
+          @touchend="onDsEnd"
+          @touchcancel="onDsEnd"
+        >
+          <view
+            v-for="(item, idx) in collageItems"
+            :key="idx"
+            class="cp-cell"
+            :class="{ dragging: dragFrom === idx }"
+            :style="item.style"
+          >
+            <view class="cp-cell-inner" :style="'padding:' + Math.floor(spacing/2) + 'rpx;border-radius:' + borderRadius + 'rpx'">
+              <image class="cp-img" :src="selectedImages[idx] || ''" mode="aspectFill" v-if="selectedImages[idx]" />
+              <view class="cp-empty" v-else @click.stop="addImageAt(idx)">
+                <text class="cp-plus">+</text>
+              </view>
+              <view class="cp-overlay" v-if="dragFrom === idx">
+                <text class="cp-drag-icon">⇆</text>
+              </view>
+            </view>
+          </view>
+        </view>
+        <view class="cp-hint" v-if="!isDragging">
+          <text>长按图片拖动可交换位置 · 点 + 添加图片</text>
+        </view>
+      </view>
+
+      <!-- 设置 -->
+      <view class="card">
+        <view class="hbox slider-box">
+          <text class="sl">间距</text>
+          <slider class="sld" min="0" max="20" step="2" :value="spacing"
+            @changing="onSp" @change="onSp2" activeColor="#0D9488" block-size="18" block-color="#0D9488" />
+          <text class="sv">{{ spacing }}</text>
+        </view>
+        <view class="hbox slider-box">
+          <text class="sl">圆角</text>
+          <slider class="sld" min="0" max="30" step="2" :value="borderRadius"
+            @changing="onBr" @change="onBr2" activeColor="#0D9488" block-size="18" block-color="#0D9488" />
+          <text class="sv">{{ borderRadius }}</text>
+        </view>
+      </view>
+
+      <!-- 已选图片（行排列，自动换行） -->
+      <view class="card">
+        <view class="hbox sb mb6">
+          <text class="card-title" style="margin-bottom:0;border:none;padding:0">已选 ({{ selectedImages.length }})</text>
+          <text class="add-btn" @click="addMoreImages" v-if="selectedImages.length < 9">+ 添加</text>
+        </view>
+        <view class="thumb-grid">
+          <view v-for="(img, i) in selectedImages" :key="i" class="thumb-item">
+            <image class="thumb-img" :src="img" mode="aspectFill" />
+            <view class="thumb-del" @click="removeImage(i)">×</view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 操作 -->
+      <view class="btn-row">
+        <button class="btn btn2" @click="reset">重新开始</button>
+        <button class="btn btn1" @click="generateCollage" :loading="processing">生成拼图</button>
+      </view>
+    </view>
+
+    <!-- 结果 -->
+    <view class="result-section" v-if="collagePath">
+      <view class="result-card">
+        <text class="result-title">拼图完成</text>
+        <view class="result-wrap" @click="previewImage">
+          <image class="result-img" :src="collagePath" mode="aspectFit" />
+        </view>
+        <view class="share-hint">
+          <text>已保存的图片可发布到朋友圈</text>
+        </view>
+        <view class="btn-row">
+          <button class="btn btn2" @click="deleteResult">删除</button>
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="btn btn1" style="margin-left:12rpx" open-type="share">分享好友</button>
+          <!-- #endif -->
+          <button class="btn btn1" style="margin-left:12rpx" @click="saveImage">保存相册</button>
+        </view>
+      </view>
+    </view>
+
+    <canvas canvas-id="collageCanvas" id="collageCanvas" type="2d" class="hidden-canvas"></canvas>
+  </view>
+</template>
+
+<script setup lang="uts">
+import { ref, computed } from 'vue'
+import { checkImageSafe } from '../../utils/secCheck'
+import { addToRecent as addRecent } from '../../utils/recentStorage'
+
+const checkImageSecurity = (filePath: string, callback: (safe: boolean) => void) => {
+  // #ifdef MP-WEIXIN
+  checkImageSafe(filePath).then((safe) => { callback(safe) }).catch(() => { callback(false) })
+  // #endif
+  // #ifndef MP-WEIXIN
+  callback(true)
+  // #endif
+}
+
+// ===== 状态 =====
+const selectedImages = ref<string[]>([])
+const selectedTemplate = ref(0)
+const spacing = ref(4)
+const borderRadius = ref(8)
+const processing = ref(false)
+const collagePath = ref('')
+
+// 拖拽状态
+const isDragging = ref(false)
+const dragFrom = ref(-1)    // 原始格（固定不动）
+const hoverIdx = ref(-1)   // 当前悬停格（用于视觉）
+
+let dsOrigin = -1           // touch 起始时的原始格索引（固定）
+let dsTimer: number | null = null
+let startPX = 0             // touchstart 时的 pageX
+let startPY = 0
+let wrapLeft = 0
+let wrapTop = 0
+let wrapW = 0
+let wrapH = 0
+
+// 拼图实时样式（间距通过 padding 实现，WXSS 不支持 gap）
+const cpStyle = computed(() => {
+  const s = spacing.value
+  return {
+    padding: s + 'rpx'
+  }
+})
+
+const templates = ref([
+  { name: '双图', layout: '2', min: 2, max: 2 },
+  { name: '三图', layout: '3', min: 3, max: 3 },
+  { name: '四图', layout: '4', min: 4, max: 4 },
+  { name: '六图', layout: '6', min: 6, max: 6 },
+  { name: '九宫格', layout: '9', min: 9, max: 9 }
+])
+
+const collageItems = computed(() => {
+  const tpl = templates.value[selectedTemplate.value]
+  const items: any[] = []
+  switch (tpl.layout) {
+    case '2': items.push({ style: 'width:50%;height:100%' }, { style: 'width:50%;height:100%' }); break
+    case '3':
+      items.push(
+        { style: 'width:100%;height:50%' },
+        { style: 'width:50%;height:50%' },
+        { style: 'width:50%;height:50%' }
+      ); break
+    case '4':
+      for (let i = 0; i < 4; i++) { items.push({ style: 'width:50%;height:50%' }) }; break
+    case '6':
+      for (let i = 0; i < 6; i++) { items.push({ style: 'width:33.33%;height:50%' }) }; break
+    case '9':
+      for (let i = 0; i < 9; i++) { items.push({ style: 'width:33.33%;height:33.33%' }) }; break
+  }
+  return items
+})
+
+// 布局信息
+const getLayoutInfo = () => {
+  const l = templates.value[selectedTemplate.value].layout
+  if (l === '2' || l === '3' || l === '4') return { cols: 2, rows: l === '2' ? 1 : l === '3' ? 2 : 2 }
+  if (l === '6') return { cols: 3, rows: 2 }
+  return { cols: 3, rows: 3 }
+}
+
+// ===== 选图 =====
+const chooseImages = () => {
+  const tpl = templates.value[selectedTemplate.value]
+  const remain = tpl.max - selectedImages.value.length
+  if (remain <= 0) return
+  uni.chooseImage({
+    count: remain, sizeType: ['original'], sourceType: ['album'],
+    success: (res) => {
+      const paths = res.tempFilePaths
+      // #ifdef MP-WEIXIN
+      let checked = 0; const safe: string[] = []
+      paths.forEach((p) => {
+        checkImageSecurity(p, (ok) => {
+          if (ok) safe.push(p)
+          checked++
+          if (checked === paths.length) { selectedImages.value = [...selectedImages.value, ...safe] }
+        })
+      })
+      // #endif
+      // #ifndef MP-WEIXIN
+      selectedImages.value = [...selectedImages.value, ...paths]
+      // #endif
+    }
+  })
+}
+
+const addImageAt = (idx: number) => {
+  const tpl = templates.value[selectedTemplate.value]
+  if (selectedImages.value.length >= tpl.max) return
+  uni.chooseImage({
+    count: 1, sizeType: ['original'], sourceType: ['album'],
+    success: (res) => {
+      const p = res.tempFilePaths[0]
+      // #ifdef MP-WEIXIN
+      checkImageSecurity(p, (ok) => { if (ok) insertAt(p, idx) })
+      // #endif
+      // #ifndef MP-WEIXIN
+      insertAt(p, idx)
+      // #endif
+    }
+  })
+}
+
+const insertAt = (path: string, idx: number) => {
+  const arr = [...selectedImages.value]
+  if (idx >= arr.length) { arr.push(path) } else { arr.splice(idx, 0, path) }
+  selectedImages.value = arr.slice(0, templates.value[selectedTemplate.value].max)
+}
+
+const addMoreImages = () => { chooseImages() }
+
+const selectTemplate = (i: number) => {
+  selectedTemplate.value = i
+}
+
+const removeImage = (i: number) => {
+  selectedImages.value = selectedImages.value.filter((_: string, idx: number) => idx !== i)
+  if (selectedImages.value.length === 0) { collagePath.value = '' }
+}
+
+// ===== 滑块（实时预览） =====
+const onSp = (e: any) => { spacing.value = e.detail.value as number }
+const onSp2 = (e: any) => { spacing.value = e.detail.value as number }
+const onBr = (e: any) => { borderRadius.value = e.detail.value as number }
+const onBr2 = (e: any) => { borderRadius.value = e.detail.value as number }
+
+// ===== 拖拽换位（查一次 wrapper rect，后续用缓存） =====
+const queryRect = (): Promise<void> => {
+  return new Promise((resolve) => {
+    uni.createSelectorQuery().select('.cp-wrap').boundingClientRect().exec((res) => {
+      if (res && res[0]) {
+        wrapLeft = res[0].left as number
+        wrapTop = res[0].top as number
+        wrapW = res[0].width as number
+        wrapH = res[0].height as number
+      }
+      resolve()
+    })
+  })
+}
+
+// 根据 pageX/pageY 计算目标格索引（处理非均匀布局如三图）
+const hitCell = (px: number, py: number): number => {
+  if (wrapW === 0) return -1
+  const rx = px - wrapLeft
+  const ry = py - wrapTop
+  if (rx < 0 || ry < 0 || rx > wrapW || ry > wrapH) return -1
+
+  const l = templates.value[selectedTemplate.value].layout
+  // 三图：第一格占一整行，后两格在第二行左右
+  if (l === '3') {
+    if (ry < wrapH / 2) return 0
+    return rx < wrapW / 2 ? 1 : 2
+  }
+
+  const info = getLayoutInfo()
+  const cw = wrapW / info.cols
+  const ch = wrapH / info.rows
+  const col = Math.floor(rx / cw)
+  const row = Math.floor(ry / ch)
+  const idx = row * info.cols + col
+  if (idx >= 0 && idx < collageItems.value.length) return idx
+  return -1
+}
+
+const onDsStart = (e: any) => {
+  const t = e.touches[0]
+  if (!t) return
+  startPX = t.pageX || t.clientX
+  startPY = t.pageY || t.clientY
+
+  dsTimer = setTimeout(async () => {
+    dsTimer = null
+    await queryRect()
+    dsOrigin = hitCell(startPX, startPY)
+    if (dsOrigin >= 0 && selectedImages.value[dsOrigin]) {
+      isDragging.value = true
+      dragFrom.value = dsOrigin
+    }
+  }, 400)
+}
+
+const onDsMove = (e: any) => {
+  const t = e.touches[0]
+  if (!t) return
+  const cx = t.pageX || t.clientX
+  const cy = t.pageY || t.clientY
+
+  // 长按未触发时移动超过 20px → 取消
+  if (dsTimer !== null) {
+    if (Math.abs(cx - startPX) > 20 || Math.abs(cy - startPY) > 20) {
+      clearTimeout(dsTimer); dsTimer = null
+    }
+    return
+  }
+
+  if (!isDragging.value || dsOrigin < 0) return
+
+  const target = hitCell(cx, cy)
+  hoverIdx.value = target
+
+  if (target >= 0 && target !== dsOrigin && selectedImages.value[target]) {
+    const arr = [...selectedImages.value]
+    const tmp = arr[dsOrigin]
+    arr[dsOrigin] = arr[target]
+    arr[target] = tmp
+    selectedImages.value = arr
+    dsOrigin = target  // 保持 origin 同步，防止下次又换回来
+  }
+}
+
+const onDsEnd = () => {
+  if (dsTimer !== null) { clearTimeout(dsTimer); dsTimer = null }
+  isDragging.value = false
+  dragFrom.value = -1
+  hoverIdx.value = -1
+}
+
+// ===== 生成 =====
+const generateCollage = () => {
+  const tpl = templates.value[selectedTemplate.value]
+  if (selectedImages.value.length < tpl.min) { uni.showToast({ title: `至少需要${tpl.min}张图片`, icon: 'none' }); return }
+  processing.value = true
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  genMP()
+  // #endif
+  // #ifdef H5
+  genH5()
+  // #endif
+}
+
+const genMP = () => {
+  uni.createSelectorQuery().select('#collageCanvas').fields({ node: true, size: true }).exec((res) => {
+    const c = res[0].node; if (!c) { uni.showToast({ title: 'Canvas初始化失败', icon: 'none' }); processing.value = false; return }
+    const ctx = c.getContext('2d')
+    const size = 900; const s = spacing.value * 3; const r = borderRadius.value * 2
+    c.width = size; c.height = size; ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, size, size)
+    const total = Math.min(selectedImages.value.length, templates.value[selectedTemplate.value].max)
+    const cell = (i: number) => {
+      const l = templates.value[selectedTemplate.value].layout
+      if (l === '2') return i === 0 ? { x: s, y: s, w: (size - s * 3) / 2, h: size - s * 2 } : { x: (size - s * 3) / 2 + s * 2, y: s, w: (size - s * 3) / 2, h: size - s * 2 }
+      if (l === '3') {
+        if (i === 0) return { x: s, y: s, w: size - s * 2, h: (size - s * 3) / 2 }
+        const w3 = (size - s * 3) / 2; return { x: s + (i - 1) * (w3 + s), y: s + (size - s * 3) / 2 + s, w: w3, h: (size - s * 3) / 2 }
+      }
+      if (l === '4') { const w4 = (size - s * 3) / 2; const h4 = (size - s * 3) / 2; return { x: s + (i % 2) * (w4 + s), y: s + Math.floor(i / 2) * (h4 + s), w: w4, h: h4 } }
+      if (l === '6') { const w6 = (size - s * 4) / 3; const h6 = (size - s * 3) / 2; return { x: s + (i % 3) * (w6 + s), y: s + Math.floor(i / 3) * (h6 + s), w: w6, h: h6 } }
+      const w9 = (size - s * 4) / 3; const h9 = (size - s * 4) / 3; return { x: s + (i % 3) * (w9 + s), y: s + Math.floor(i / 3) * (h9 + s), w: w9, h: h9 }
+    }
+    let loaded = 0
+    for (let i = 0; i < total; i++) {
+      const img = c.createImage()
+      img.onload = () => {
+        const ci = cell(i)
+        if (r > 0) {
+          ctx.save(); ctx.beginPath(); ctx.moveTo(ci.x + r, ci.y); ctx.lineTo(ci.x + ci.w - r, ci.y)
+          ctx.quadraticCurveTo(ci.x + ci.w, ci.y, ci.x + ci.w, ci.y + r)
+          ctx.lineTo(ci.x + ci.w, ci.y + ci.h - r); ctx.quadraticCurveTo(ci.x + ci.w, ci.y + ci.h, ci.x + ci.w - r, ci.y + ci.h)
+          ctx.lineTo(ci.x + r, ci.y + ci.h); ctx.quadraticCurveTo(ci.x, ci.y + ci.h, ci.x, ci.y + ci.h - r)
+          ctx.lineTo(ci.x, ci.y + r); ctx.quadraticCurveTo(ci.x, ci.y, ci.x + r, ci.y)
+          ctx.closePath(); ctx.clip(); ctx.drawImage(img, ci.x, ci.y, ci.w, ci.h); ctx.restore()
+        } else { ctx.drawImage(img, ci.x, ci.y, ci.w, ci.h) }
+        loaded++
+        if (loaded === total) {
+          uni.canvasToTempFilePath({ canvas: c, success: (r2) => { collagePath.value = r2.tempFilePath; processing.value = false; addToRecent('拼图', `${total}张拼图`) }, fail: () => { uni.showToast({ title: '生成失败', icon: 'none' }); processing.value = false } })
+        }
+      }
+      img.src = selectedImages.value[i]
+    }
+  })
+}
+
+const genH5 = () => {
+  const size = 900; const s = spacing.value * 3; const r = borderRadius.value * 2
+  const total = Math.min(selectedImages.value.length, templates.value[selectedTemplate.value].max)
+  const c = document.createElement('canvas'); c.width = size; c.height = size; const ctx = c.getContext('2d'); if (!ctx) return
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, size, size)
+  const cell = (i: number) => {
+    const l = templates.value[selectedTemplate.value].layout
+    if (l === '2') return i === 0 ? { x: s, y: s, w: (size - s * 3) / 2, h: size - s * 2 } : { x: (size - s * 3) / 2 + s * 2, y: s, w: (size - s * 3) / 2, h: size - s * 2 }
+    if (l === '3') {
+      if (i === 0) return { x: s, y: s, w: size - s * 2, h: (size - s * 3) / 2 }
+      const w3 = (size - s * 3) / 2; return { x: s + (i - 1) * (w3 + s), y: s + (size - s * 3) / 2 + s, w: w3, h: (size - s * 3) / 2 }
+    }
+    if (l === '4') { const w4 = (size - s * 3) / 2; const h4 = (size - s * 3) / 2; return { x: s + (i % 2) * (w4 + s), y: s + Math.floor(i / 2) * (h4 + s), w: w4, h: h4 } }
+    if (l === '6') { const w6 = (size - s * 4) / 3; const h6 = (size - s * 3) / 2; return { x: s + (i % 3) * (w6 + s), y: s + Math.floor(i / 3) * (h6 + s), w: w6, h: h6 } }
+    const w9 = (size - s * 4) / 3; const h9 = (size - s * 4) / 3; return { x: s + (i % 3) * (w9 + s), y: s + Math.floor(i / 3) * (h9 + s), w: w9, h: h9 }
+  }
+  let loaded = 0
+  for (let i = 0; i < total; i++) {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const ci = cell(i)
+      if (r > 0) {
+        ctx.save(); ctx.beginPath(); ctx.moveTo(ci.x + r, ci.y); ctx.lineTo(ci.x + ci.w - r, ci.y)
+        ctx.quadraticCurveTo(ci.x + ci.w, ci.y, ci.x + ci.w, ci.y + r)
+        ctx.lineTo(ci.x + ci.w, ci.y + ci.h - r); ctx.quadraticCurveTo(ci.x + ci.w, ci.y + ci.h, ci.x + ci.w - r, ci.y + ci.h)
+        ctx.lineTo(ci.x + r, ci.y + ci.h); ctx.quadraticCurveTo(ci.x, ci.y + ci.h, ci.x, ci.y + ci.h - r)
+        ctx.lineTo(ci.x, ci.y + r); ctx.quadraticCurveTo(ci.x, ci.y, ci.x + r, ci.y)
+        ctx.closePath(); ctx.clip(); ctx.drawImage(img, ci.x, ci.y, ci.w, ci.h); ctx.restore()
+      } else { ctx.drawImage(img, ci.x, ci.y, ci.w, ci.h) }
+      loaded++
+      if (loaded === total) { collagePath.value = c.toDataURL('image/jpeg', 0.92); processing.value = false; addToRecent('拼图', `${total}张拼图`) }
+    }
+    img.src = selectedImages.value[i]
+  }
+}
+
+const saveImage = () => {
+  if (!collagePath.value) return
+  // #ifdef MP-WEIXIN || MP-ALIPAY || MP-BAIDU || MP-TOUTIAO
+  uni.saveImageToPhotosAlbum({ filePath: collagePath.value, success: () => { uni.showToast({ title: '保存成功', icon: 'success' }) }, fail: () => { uni.showToast({ title: '保存失败', icon: 'none' }) } })
+  // #endif
+  // #ifdef H5
+  const a = document.createElement('a'); a.href = collagePath.value; a.download = `collage_${Date.now()}.jpg`; a.click(); uni.showToast({ title: '下载成功', icon: 'success' })
+  // #endif
+}
+
+const reset = () => { selectedImages.value = []; collagePath.value = ''; selectedTemplate.value = 0 }
+const previewImage = () => { uni.previewImage({ urls: [collagePath.value] }) }
+const deleteResult = () => { collagePath.value = '' }
+const addToRecent = (n: string, d: string) => { addRecent(collagePath.value, n, d) }
+
+// 分享给好友
+function onShareAppMessage() {
+  return {
+    title: '我用LightPic做了一张拼图 🎨',
+    imageUrl: collagePath.value
+  }
+}
+
+// #ifdef MP-WEIXIN
+function onShareTimeline() {
+  return { title: '我用LightPic做了一张拼图 🎨' }
+}
+// #endif
+</script>
+
+<style>
+.container { min-height: 100vh; background-color: #F8FAFC; padding: 24rpx; }
+.section { margin-bottom: 24rpx; }
+
+.hbox { display: flex; flex-direction: row; align-items: center; }
+.wrap { flex-wrap: wrap; }
+.sb { justify-content: space-between; }
+.mb6 { margin-bottom: 6rpx; }
+
+.upload-area {
+  background-color: #FFFFFF; border-radius: 16rpx; padding: 80rpx 48rpx;
+  display: flex; flex-direction: column; align-items: center; border: 2rpx dashed #CBD5E1;
+}
+.upload-icon { font-size: 64rpx; color: #0D9488; margin-bottom: 16rpx; }
+.upload-text { font-size: 32rpx; color: #0F172A; margin-bottom: 8rpx; }
+.upload-hint { font-size: 24rpx; color: #94A3B8; }
+
+.card { background-color: #FFFFFF; border-radius: 16rpx; padding: 24rpx; margin-bottom: 20rpx; }
+.card-title {
+  font-size: 26rpx; color: #0F172A; font-weight: 600; display: block;
+  margin-bottom: 14rpx; padding-left: 10rpx; border-left: 5rpx solid #0D9488;
+}
+
+/* 模板 */
+.tpl {
+  background-color: #F1F5F9; border-radius: 10rpx; padding: 14rpx 28rpx;
+  display: flex; flex-direction: column; align-items: center;
+  margin-right: 12rpx; margin-bottom: 8rpx;
+}
+.tpl.on { background-color: #0D9488; }
+.tpl-n { font-size: 24rpx; color: #0F172A; font-weight: 500; }
+.tpl.on .tpl-n { color: #FFFFFF; }
+.tpl-c { font-size: 18rpx; color: #64748B; margin-top: 2rpx; }
+.tpl.on .tpl-c { color: rgba(255,255,255,0.8); }
+
+/* 拼图区 */
+.cp-wrap {
+  width: 100%; height: 520rpx; display: flex; flex-wrap: wrap;
+  overflow: hidden; border-radius: 10rpx; background-color: #F1F5F9; position: relative;
+  /* padding 和 gap 由 cpStyle set 内联，实时反映间距值 */
+  box-sizing: border-box;
+}
+.cp-cell { overflow: hidden; position: relative; display: flex; }
+.cp-cell.dragging .cp-cell-inner { opacity: 0.6; }
+.cp-cell-inner { width: 100%; height: 100%; overflow: hidden; position: relative; }
+.cp-img { width: 100%; height: 100%; display: block; }
+.cp-empty {
+  width: 100%; height: 100%; background-color: #E2E8F0;
+  display: flex; justify-content: center; align-items: center;
+}
+.cp-plus { font-size: 48rpx; color: #94A3B8; }
+.cp-overlay {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background-color: rgba(13,148,136,0.2); display: flex; justify-content: center; align-items: center;
+}
+.cp-drag-icon { font-size: 36rpx; color: #0D9488; font-weight: bold; }
+.cp-hint { margin-top: 8rpx; text-align: center; }
+.cp-hint text { font-size: 20rpx; color: #94A3B8; }
+
+/* 滑块 */
+.slider-box {
+  background-color: #F8FAFC; border-radius: 10rpx; padding: 6rpx 14rpx; margin-bottom: 6rpx;
+}
+.sl { font-size: 24rpx; color: #64748B; width: 52rpx; flex-shrink: 0; }
+.sld { flex: 1; margin: 0 6rpx; }
+.sv { font-size: 22rpx; color: #0D9488; font-weight: 600; width: 48rpx; text-align: right; flex-shrink: 0; }
+
+/* 已选图片（行排列 wrap） */
+.thumb-grid { display: flex; flex-wrap: wrap; }
+.thumb-item { position: relative; margin-right: 12rpx; margin-bottom: 12rpx; }
+.thumb-img { width: 100rpx; height: 100rpx; border-radius: 10rpx; background-color: #F1F5F9; display: block; }
+.thumb-del {
+  position: absolute; top: -8rpx; right: -8rpx; width: 32rpx; height: 32rpx;
+  background-color: #EF4444; border-radius: 50%; display: flex;
+  justify-content: center; align-items: center; color: #FFFFFF; font-size: 22rpx;
+}
+.add-btn { font-size: 24rpx; color: #0D9488; }
+
+/* 按钮 */
+.btn-row { display: flex; }
+.btn-row .btn1 { margin-left: 20rpx; }
+.btn {
+  flex: 1; border-radius: 10rpx; padding: 26rpx 0; font-size: 28rpx;
+  font-weight: 500; border: none; margin: 0; text-align: center; width: auto; min-width: 0;
+}
+.btn1 { background-color: #0D9488; color: #FFFFFF; }
+.btn1:active { background-color: #0F766E; }
+.btn2 { background-color: #F1F5F9; color: #0F172A; }
+.btn2:active { background-color: #E2E8F0; }
+
+/* 结果 */
+.result-section { margin-top: 20rpx; }
+.result-card { background-color: #FFFFFF; border-radius: 16rpx; padding: 28rpx; }
+.result-title { font-size: 30rpx; color: #0F172A; font-weight: 600; margin-bottom: 16rpx; display: block; }
+.share-hint { text-align: center; margin-bottom: 10rpx; }
+.share-hint text { font-size: 20rpx; color: #94A3B8; }
+.result-wrap { width: 100%; height: 500rpx; border-radius: 10rpx; background-color: #F1F5F9; overflow: hidden; }
+.result-img { width: 100%; height: 100%; }
+
+.hidden-canvas { position: fixed; left: -9999px; top: -9999px; width: 1000px; height: 1000px; }
+</style>
