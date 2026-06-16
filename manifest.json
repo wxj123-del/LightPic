@@ -2,8 +2,8 @@
 	"name": "LightPic_Tool",
 	"appid": "__UNI__F182B28",
 	"description": "",
-	"versionName": "1.0.0",
-	"versionCode": "100",
+	"versionName": "2.0.0",
+	"versionCode": "200",
 	"uni-app-x": {},
 	/* 快应用特有相关 */
 	"quickapp": {},
