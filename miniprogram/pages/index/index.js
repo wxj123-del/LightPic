@@ -21,6 +21,7 @@ Page({
   openTool(event) {
     wx.navigateTo({ url: '/pages/editor/index?tool=' + event.currentTarget.dataset.tool });
   },
+  openWorkflow(event) { wx.navigateTo({ url: '/pages/workflow/index?mode=' + event.currentTarget.dataset.mode }); },
   openDemo() { wx.navigateTo({ url: '/pages/editor/index?tool=crop&demo=1' }); },
   openHistory() { wx.navigateTo({ url: '/pages/history/index' }); },
   previewRecent(event) {

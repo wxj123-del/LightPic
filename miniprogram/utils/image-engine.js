@@ -11,6 +11,13 @@ const DEFAULT_OPTIONS = {
   collageLayout: 'grid', columns: 2, gap: 12, background: '#ffffff',
 };
 
+const WORKFLOW_DEFAULTS = {
+  resizeMode: 'longEdge', edge: 1600, width: 1080, height: 1080, fit: 'cover',
+  format: 'jpg', quality: 85, targetKB: 0, background: '#ffffff',
+  watermarkEnabled: false, watermarkText: 'LightPic', fontSize: 32,
+  color: '#ffffff', opacity: 50, watermarkPosition: 'bottomRight', angle: -30,
+};
+
 const activeCanvases = new WeakSet();
 const pixelSampleCache = new Map();
 const PIXEL_CACHE_MAX_BYTES = 16 * 1024 * 1024;
@@ -199,7 +206,7 @@ function drawPixelated(canvas, image, source, dimensions, options, sampling) {
 }
 
 function drawWatermark(context, dimensions, options) {
-  const text = String(options.watermarkText || '').trim().slice(0, 100);
+  const text = Array.from(String(options.watermarkText || '').trim()).slice(0, 100).join('');
   if (!text) throw createError('请输入水印文字');
   const fontSize = Math.min(geometry.positiveNumber(options.fontSize, '字号'), 400, dimensions.width / 2, dimensions.height / 2);
   const opacity = Number(options.opacity);
@@ -455,4 +462,154 @@ async function processImages(canvas, images, inputOptions, onProgress) {
   }
 }
 
-module.exports = { DEFAULT_OPTIONS, getImageInfo, processImages, renderPixelatedPreview };
+function workflowNumber(value, label, minimum, maximum, integer) {
+  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') throw createError(`${label}无效`);
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < minimum || number > maximum || (integer && !Number.isInteger(number))) {
+    throw createError(`${label}必须是 ${minimum} 至 ${maximum} 之间的${integer ? '整数' : '数字'}`);
+  }
+  return number;
+}
+
+function workflowVariant(input, index, signal) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw createError('输出规格无效');
+  const value = Object.assign({}, WORKFLOW_DEFAULTS, input, { signal });
+  value.id = input.id === undefined ? `variant-${index + 1}` : input.id;
+  value.name = input.name === undefined ? `规格 ${index + 1}` : input.name;
+  if (typeof value.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(value.id)) throw createError('规格标识无效');
+  if (typeof value.name !== 'string' || !value.name.trim() || Array.from(value.name.trim()).length > 24) throw createError('规格名称须为 1 至 24 个字符');
+  value.name = value.name.trim();
+  if (!['original', 'longEdge', 'exact'].includes(value.resizeMode)) throw createError('尺寸模式无效');
+  if (!['cover', 'contain'].includes(value.fit)) throw createError('图片适配方式无效');
+  if (!['jpg', 'png'].includes(value.format)) throw createError('导出格式只支持 JPG 和 PNG');
+  for (const [field, label] of [['edge', '最长边'], ['width', '目标宽度'], ['height', '目标高度']]) {
+    value[field] = workflowNumber(value[field], label, 1, 4096, true);
+  }
+  if (value.resizeMode === 'exact' && value.width * value.height > geometry.MAX_PIXELS) throw createError('目标尺寸不能超过 1200 万像素');
+  value.quality = workflowNumber(value.quality, '质量', 1, 100);
+  value.targetKB = workflowNumber(value.targetKB, '目标体积', 0, 61440);
+  value.fontSize = workflowNumber(value.fontSize, '字号', 1, 400);
+  value.opacity = workflowNumber(value.opacity, '水印透明度', 0, 100);
+  value.angle = workflowNumber(value.angle, '水印角度', -180, 180);
+  if (typeof value.watermarkEnabled !== 'boolean') throw createError('水印开关无效');
+  if (typeof value.watermarkText !== 'string' || Array.from(value.watermarkText.trim()).length > 60) throw createError('水印文字不能超过 60 个字符');
+  value.watermarkText = value.watermarkText.trim();
+  if (value.watermarkEnabled && !value.watermarkText) throw createError('请输入水印文字');
+  if (!['bottomRight', 'center', 'tile'].includes(value.watermarkPosition)) throw createError('水印位置无效');
+  if (typeof value.background !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.background)) throw createError('背景颜色格式无效');
+  if (typeof value.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.color)) throw createError('水印颜色格式无效');
+  if (value.format === 'png' && value.targetKB > 0) throw createError('PNG 不支持固定尺寸下的目标体积，请选择 JPG');
+  return value;
+}
+
+function workflowDimensions(source, options) {
+  if (options.resizeMode === 'exact') return geometry.fitDimensions(options.width, options.height);
+  const scale = options.resizeMode === 'longEdge' ? Math.min(1, options.edge / Math.max(source.width, source.height)) : 1;
+  return geometry.fitDimensions(source.width * scale, source.height * scale);
+}
+
+function drawWorkflow(canvas, image, source, dimensions, options) {
+  const contain = options.resizeMode === 'exact' && options.fit === 'contain';
+  const context = setupCanvas(canvas, dimensions, options, contain);
+  if (contain) {
+    const scale = Math.min(dimensions.width / source.width, dimensions.height / source.height);
+    const width = source.width * scale;
+    const height = source.height * scale;
+    context.drawImage(image, 0, 0, source.width, source.height, (dimensions.width - width) / 2, (dimensions.height - height) / 2, width, height);
+  } else {
+    const crop = options.resizeMode === 'exact'
+      ? geometry.coverRect(source.width, source.height, dimensions.width, dimensions.height)
+      : { x: 0, y: 0, width: source.width, height: source.height };
+    context.imageSmoothingEnabled = crop.width !== dimensions.width || crop.height !== dimensions.height;
+    context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, dimensions.width, dimensions.height);
+  }
+  if (options.watermarkEnabled) drawWatermark(context, dimensions, options);
+}
+
+async function exportWorkflow(canvas, options) {
+  const target = options.targetKB * 1024;
+  const paths = [];
+  let smallest;
+  let selected;
+  let succeeded = false;
+  const attempt = async (quality) => {
+    const result = await exportCanvas(canvas, options, quality / 100);
+    result.quality = options.format === 'jpg' ? quality : null;
+    paths.push(result.path);
+    if (!smallest || result.size < smallest.size) smallest = result;
+    if ((!target || result.size <= target) && (!selected || result.quality > selected.quality)) selected = result;
+    return result;
+  };
+  try {
+    await attempt(options.quality);
+    // Keep the requested dimensions fixed; only JPEG quality may change to meet the byte budget.
+    if (!selected && options.quality > 1) {
+      await attempt(1);
+      if (selected) {
+        let low = 1;
+        let high = options.quality;
+        for (let step = 0; step < 7 && high - low > 1; step += 1) {
+          const quality = Math.floor((low + high) / 2);
+          const candidate = await attempt(quality);
+          if (candidate.size <= target) low = quality;
+          else high = quality;
+        }
+      }
+    }
+    selected = selected || smallest;
+    selected.targetKB = options.targetKB;
+    selected.targetMet = !target || selected.size <= target;
+    if (!selected.targetMet) selected.warning = `保留指定尺寸时未能达到 ${options.targetKB} KB，当前最小为 ${(selected.size / 1024).toFixed(1)} KB`;
+    succeeded = true;
+    return selected;
+  } finally {
+    paths.forEach((path) => { if (!succeeded || !selected || path !== selected.path) removeTemporary(path); });
+  }
+}
+
+async function processWorkflow(canvas, images, variants, onProgress, runtimeOptions = {}) {
+  validateCanvas(canvas);
+  if (!Array.isArray(images) || !images.length) throw createError('请先选择图片');
+  if (images.length > 9) throw createError('一次最多处理 9 张图片');
+  if (!Array.isArray(variants) || !variants.length || variants.length > 6) throw createError('一次请选择 1 至 6 个输出规格');
+  const signal = runtimeOptions && runtimeOptions.signal;
+  const plans = variants.map((variant, index) => workflowVariant(variant, index, signal));
+  if (new Set(plans.map((plan) => plan.id)).size !== plans.length) throw createError('输出规格标识不能重复');
+  const sources = images.map((source) => {
+    validateSource(source);
+    return Object.assign({}, source, {
+      width: workflowNumber(source.width, '图片宽度', 1, 64000000, true),
+      height: workflowNumber(source.height, '图片高度', 1, 64000000, true),
+    });
+  });
+  checkCancelled(signal);
+  activeCanvases.add(canvas);
+  const results = [];
+  const total = sources.length * plans.length;
+  try {
+    for (let index = 0; index < sources.length; index += 1) {
+      const source = sources[index];
+      const image = await loadImage(canvas, source.path, signal);
+      for (const plan of plans) {
+        checkCancelled(signal);
+        const dimensions = workflowDimensions(source, plan);
+        drawWorkflow(canvas, image, source, dimensions, plan);
+        const result = await exportWorkflow(canvas, plan);
+        const label = `${source.name || `图片 ${index + 1}`} · ${plan.name}`;
+        attachInfo(result, source, label, dimensions.limited);
+        Object.assign(result, { variantId: plan.id, variantName: plan.name, resizeMode: plan.resizeMode, fit: plan.fit });
+        results.push(result);
+        if (typeof onProgress === 'function') onProgress({ completed: results.length, total, label });
+      }
+    }
+    return results;
+  } catch (error) {
+    const failure = normalizeError(error, '图片处理失败');
+    failure.partialResults = results;
+    throw failure;
+  } finally {
+    activeCanvases.delete(canvas);
+  }
+}
+
+module.exports = { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview };

@@ -15,6 +15,13 @@ button.icon-button image { width: 15.5px; height: 15.5px; }
 .page-heading { font-size: 22px; font-weight: 700; }
 .local-tag { display: flex; align-items: center; gap: 4.5px; color: #64746f; font-size: 11px; }
 .status-dot { width: 5px; height: 5px; border-radius: 50%; background: #1a9b78; }
+.workflow-tools { margin: 0 0 16px; border-top: 1px solid #e5ebeb; }
+button.workflow-tool { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 0; border-bottom: 1px solid #e5ebeb; }
+.workflow-tool > image { width: 24px; height: 24px; flex-shrink: 0; }
+.workflow-tool > view { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.workflow-tool text { display: block; }
+.workflow-tool .workflow-detail { margin-top: 4px; font-size: 11px; font-weight: 400; color: #718079; }
+.workflow-tool image.workflow-arrow { width: 17px; height: 17px; }
 button.compress-tool { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 120px; background: #c6f2e5; border: 0.5px solid #b6e7d8; border-radius: 8px; padding: 15px 17px; margin-bottom: 10px; overflow: hidden; }
 .compress-title { font-weight: 700; font-size: 19px; }
 .compress-detail { font-size: 12px; margin-top: 6px; color: #52786c; }

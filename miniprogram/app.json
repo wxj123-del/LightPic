@@ -2,6 +2,7 @@
   "pages": [
     "pages/index/index",
     "pages/editor/index",
+    "pages/workflow/index",
     "pages/history/index"
   ],
   "window": {

@@ -4,6 +4,10 @@
     <button class="icon-button" aria-label="处理历史" bindtap="openHistory"><image src="/images/ui/clock.svg" /></button>
   </view>
   <view class="heading-row"><text class="page-heading">图片工具</text><view class="local-tag"><view class="status-dot" /><text>本地处理</text></view></view>
+  <view class="workflow-tools">
+    <button class="workflow-tool" data-mode="batch" bindtap="openWorkflow"><image src="/images/tools/batch.svg" /><view><text>批量处理预设</text><text class="workflow-detail">尺寸 · 水印 · 压缩</text></view><image class="workflow-arrow" src="/images/ui/arrow-right.svg" /></button>
+    <button class="workflow-tool" data-mode="variants" bindtap="openWorkflow"><image src="/images/tools/variants.svg" /><view><text>一图多规格</text><text class="workflow-detail">头像 · 方形 · 竖版</text></view><image class="workflow-arrow" src="/images/ui/arrow-right.svg" /></button>
+  </view>
   <button class="compress-tool" data-tool="compress" bindtap="openTool" aria-label="图片压缩">
     <view class="compress-copy"><view class="compress-title">图片压缩</view><view class="compress-detail">JPG / PNG</view><view class="compress-action">选择图片<image src="/images/ui/arrow-right.svg" /></view></view>
     <view class="compress-visual"><image src="/images/tools/compress.svg" mode="aspectFit" /></view>

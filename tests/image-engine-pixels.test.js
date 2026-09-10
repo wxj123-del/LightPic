@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCanvas, Image, loadImage } = require('@napi-rs/canvas');
-const { processImages, getImageInfo, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
+const { processImages, processWorkflow, getImageInfo, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lightpic-pixels-'));
 let sequence = 0;
@@ -351,5 +351,112 @@ test('native pixel sampling stays identical across canvases with different readb
           rgba(output, Math.floor((column + 0.5) * output.width / columns), Math.floor((row + 0.5) * output.height / rows)));
       }
     }
+  }
+});
+
+test('native workflow crops cover variants from the original and contains without stretching', { timeout: 60000 }, async () => {
+  const source = fixture('workflow-cover-contain', 120, 80, (x, y) => [x * 2, y * 3, 90, 255]);
+  const original = await pixels(source.path);
+  const { canvas } = nativePlatform();
+  const results = await processWorkflow(canvas, [source], [
+    { id: 'cover', resizeMode: 'exact', width: 80, height: 80, format: 'png', fit: 'cover' },
+    { id: 'contain', resizeMode: 'exact', width: 120, height: 120, format: 'png', fit: 'contain', background: '#16b090' },
+    { id: 'original', resizeMode: 'original', format: 'png' },
+  ]);
+  const cover = await pixels(results[0].path);
+  const contain = await pixels(results[1].path);
+  const untouched = await pixels(results[2].path);
+  assert.equal(cover.width, 80);
+  assert.equal(cover.height, 80);
+  assert.equal(contain.width, 120);
+  assert.equal(contain.height, 120);
+  assert.deepEqual(rgba(contain, 60, 0), [22, 176, 144, 255]);
+  assert.deepEqual(rgba(contain, 60, 119), [22, 176, 144, 255]);
+  for (let y = 0; y < 80; y += 1) {
+    for (let x = 0; x < 120; x += 1) {
+      assert.deepEqual(rgba(contain, x, y + 20), rgba(original, x, y));
+      if (x < 80) assert.deepEqual(rgba(cover, x, y), rgba(original, x + 20, y));
+    }
+  }
+  assertPixelsEqual(untouched.data, original.data);
+  assert.equal(results[2].size, fs.statSync(results[2].path).size);
+});
+
+test('native workflow handles portrait fitting, avoids long-edge enlargement, and keeps PNG alpha', { timeout: 60000 }, async () => {
+  const source = fixture('workflow-portrait-alpha', 40, 80, (x, y) => x < 10 ? [0, 0, 0, 0] : [70, y * 3, 220, 255]);
+  const { canvas } = nativePlatform();
+  const results = await processWorkflow(canvas, [source], [
+    { id: 'large-edge', resizeMode: 'longEdge', edge: 1600, format: 'png' },
+    { id: 'small-edge', resizeMode: 'longEdge', edge: 40, format: 'png' },
+    { id: 'contain', resizeMode: 'exact', width: 80, height: 80, fit: 'contain', format: 'png', background: '#ffffff' },
+    { id: 'cover', resizeMode: 'exact', width: 40, height: 40, fit: 'cover', format: 'png' },
+  ]);
+  assert.deepEqual(results.map((result) => [result.width, result.height]), [[40, 80], [20, 40], [80, 80], [40, 40]]);
+  const natural = await pixels(results[0].path);
+  const reduced = await pixels(results[1].path);
+  const contain = await pixels(results[2].path);
+  const cover = await pixels(results[3].path);
+  assert.deepEqual(rgba(natural, 0, 40), [0, 0, 0, 0]);
+  assert.deepEqual(rgba(reduced, 0, 20), [0, 0, 0, 0]);
+  assert.deepEqual(rgba(contain, 0, 40), [255, 255, 255, 255]);
+  assert.deepEqual(rgba(contain, 20, 40), [255, 255, 255, 255]);
+  assert.deepEqual(rgba(contain, 40, 40), [70, 120, 220, 255]);
+  assert.deepEqual(rgba(cover, 20, 0), [70, 60, 220, 255]);
+  assert.deepEqual(rgba(cover, 20, 39), [70, 177, 220, 255]);
+});
+
+test('native workflow stamps the resized canvas and does not contaminate subsequent variants', { timeout: 60000 }, async () => {
+  const source = fixture('workflow-watermark', 800, 520, () => [15, 45, 70, 255]);
+  const { canvas } = nativePlatform();
+  const results = await processWorkflow(canvas, [source], [
+    { id: 'marked', resizeMode: 'exact', width: 400, height: 260, format: 'png', watermarkEnabled: true, watermarkText: 'LightPic', fontSize: 42, opacity: 80, angle: 0, watermarkPosition: 'center' },
+    { id: 'plain', resizeMode: 'exact', width: 400, height: 260, format: 'png', watermarkEnabled: false },
+  ]);
+  const marked = await pixels(results[0].path);
+  const plain = await pixels(results[1].path);
+  assert.equal(marked.width, 400);
+  assert.equal(marked.height, 260);
+  let changed = 0;
+  for (let y = 0; y < 260; y += 1) {
+    for (let x = 0; x < 400; x += 1) {
+      assert.deepEqual(rgba(plain, x, y), [15, 45, 70, 255]);
+      if (rgba(marked, x, y)[0] !== 15) {
+        changed += 1;
+        assert.ok(y >= 100 && y <= 160, 'stamp must use resized output coordinates');
+      }
+    }
+  }
+  assert.ok(changed > 100);
+});
+
+test('native workflow JPEG byte budgets keep each fixed resolution and report unreachable targets', { timeout: 60000 }, async () => {
+  let random = 42;
+  const source = fixture('workflow-byte-budget', 600, 400, () => {
+    const channels = [];
+    for (let index = 0; index < 3; index += 1) {
+      random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+      channels.push(random >>> 24);
+    }
+    return channels.concat(255);
+  });
+  const { canvas } = nativePlatform();
+  const results = await processWorkflow(canvas, [source], [
+    { id: 'reachable', resizeMode: 'exact', width: 600, height: 400, quality: 92, targetKB: 30 },
+    { id: 'impossible', resizeMode: 'exact', width: 600, height: 400, quality: 92, targetKB: 0.1 },
+  ]);
+  assert.equal(results[0].targetMet, true);
+  assert.ok(results[0].size <= 30 * 1024);
+  assert.equal(results[0].warning, undefined);
+  assert.equal(results[1].targetMet, false);
+  assert.ok(results[1].size > 0.1 * 1024);
+  assert.match(results[1].warning, /保留指定尺寸时未能达到/);
+  for (const result of results) {
+    const decoded = await pixels(result.path);
+    assert.equal(result.size, fs.statSync(result.path).size);
+    assert.equal(result.width, 600);
+    assert.equal(result.height, 400);
+    assert.equal(decoded.width, 600);
+    assert.equal(decoded.height, 400);
+    assert.equal(result.format, 'jpg');
   }
 });

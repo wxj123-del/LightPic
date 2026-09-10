@@ -1,12 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const geometry = require('../miniprogram/utils/geometry');
-const { DEFAULT_OPTIONS, getImageInfo, processImages, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
+const { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
 
 function fakePlatform(sizeFunction) {
   const operations = [];
   const exports = [];
   const removed = [];
+  const loaded = [];
   const sizes = new Map();
   const context = {
     clearRect() { operations.length = 0; },
@@ -24,6 +25,7 @@ function fakePlatform(sizeFunction) {
       return {
         set src(value) {
           this.path = value;
+          loaded.push(value);
           setImmediate(() => {
             if (value === 'broken') { if (this.onerror) this.onerror(); }
             else if (this.onload) this.onload();
@@ -47,7 +49,7 @@ function fakePlatform(sizeFunction) {
       });
     },
   };
-  return { canvas, exports, operations, removed };
+  return { canvas, exports, operations, removed, loaded };
 }
 
 const first = { path: 'first.jpg', width: 1001, height: 1000, size: 1500000, name: 'first.jpg', id: 'first' };
@@ -412,4 +414,154 @@ test('failed or cancelled pixel sampling cannot poison the cached color grid', a
   assert.equal(reads(), 1);
   await renderPixelatedPreview(mock.canvas, source, options);
   assert.equal(reads(), 1);
+});
+
+test('workflow renders each source directly into every variant and preserves output metadata', async () => {
+  const mock = fakePlatform();
+  const progress = [];
+  const variants = [
+    { id: 'avatar', name: '头像', resizeMode: 'exact', width: 200, height: 200, format: 'png' },
+    { id: 'cover', name: '封面', resizeMode: 'longEdge', edge: 600, format: 'jpg' },
+  ];
+  const results = await processWorkflow(mock.canvas, [first, second], variants, (event) => progress.push(event));
+  assert.deepEqual(mock.loaded, [first.path, second.path], 'each source must be decoded once');
+  assert.deepEqual(results.map((result) => [result.sourceId, result.variantId, result.width, result.height]), [
+    ['first', 'avatar', 200, 200], ['first', 'cover', 600, 599], ['second', 'avatar', 200, 200], ['second', 'cover', 400, 600],
+  ]);
+  assert.deepEqual(mock.exports.map((output) => output.operations.find((operation) => operation.type === 'image').path), [first.path, first.path, second.path, second.path]);
+  assert.deepEqual(progress.map((event) => [event.completed, event.total]), [[1, 4], [2, 4], [3, 4], [4, 4]]);
+  assert.equal(results[0].label, 'first.jpg · 头像');
+  assert.equal(results[0].variantName, '头像');
+  assert.equal(results[0].targetMet, true);
+  assert.equal(results[0].quality, null);
+  assert.equal(results[1].quality, WORKFLOW_DEFAULTS.quality);
+});
+
+test('workflow target compression searches JPEG quality without changing the requested dimensions', async () => {
+  const mock = fakePlatform((output) => Math.ceil(output.width * output.height * output.quality));
+  const [result] = await processWorkflow(mock.canvas, [first], [{ resizeMode: 'exact', width: 600, height: 400, targetKB: 70, quality: 90 }]);
+  assert.equal(result.width, 600);
+  assert.equal(result.height, 400);
+  assert.equal(result.targetMet, true);
+  assert.equal(result.targetKB, 70);
+  assert.ok(result.size <= 70 * 1024 && result.size > 67 * 1024);
+  assert.ok(result.quality > 1 && result.quality < 90);
+  assert.ok(mock.exports.every((output) => output.width === 600 && output.height === 400));
+  assert.equal(mock.removed.length, mock.exports.length - 1);
+  assert.ok(!mock.removed.includes(result.path));
+});
+
+test('workflow reports unmet targets and leaves original-size output within device limits', async () => {
+  const mock = fakePlatform(() => 5000);
+  const results = await processWorkflow(mock.canvas, [{ ...first, width: 6000, height: 4000 }], [
+    { resizeMode: 'original', targetKB: 1 }, { resizeMode: 'exact', width: 32, height: 48, targetKB: 1 },
+  ]);
+  assert.equal(results[0].targetMet, false);
+  assert.match(results[0].warning, /保留指定尺寸.*未能达到 1 KB.*安全范围/);
+  assert.ok(results[0].width <= 4096 && results[0].width * results[0].height <= 12000000);
+  assert.equal(results[1].width, 32);
+  assert.equal(results[1].height, 48);
+  assert.equal(results[1].targetMet, false);
+  assert.equal(mock.exports.length, 4);
+});
+
+test('workflow validates all variants before any decoding or output allocation', async () => {
+  const mock = fakePlatform();
+  const invalid = [
+    { resizeMode: 'stretch' }, { fit: 'fill' }, { width: 4097 }, { edge: 0 }, { height: 1.5 },
+    { resizeMode: 'exact', width: 4096, height: 4096 }, { quality: '' }, { quality: null }, { quality: true },
+    { quality: Infinity }, { quality: 101 }, { targetKB: 61441 }, { format: 'webp' }, { format: 'png', targetKB: 1 },
+    { background: 'white' }, { color: '#fff' }, { watermarkEnabled: 1 }, { watermarkEnabled: true, watermarkText: ' ' },
+    { watermarkText: 'x'.repeat(61) }, { fontSize: 401 }, { opacity: -1 }, { angle: 181 }, { watermarkPosition: 'topLeft' },
+    { id: '' }, { id: 'space in id' }, { name: ' ' }, { name: 'x'.repeat(25) },
+  ];
+  for (const variant of invalid) await assert.rejects(processWorkflow(mock.canvas, [first], [{}, variant]));
+  await assert.rejects(processWorkflow(mock.canvas, [first], [{ id: 'duplicate' }, { id: 'duplicate' }]), /不能重复/);
+  await assert.rejects(processWorkflow(mock.canvas, [first], []), /1 至 6/);
+  await assert.rejects(processWorkflow(mock.canvas, [first], Array.from({ length: 7 }, () => ({}))), /1 至 6/);
+  await assert.rejects(processWorkflow(mock.canvas, Array.from({ length: 10 }, () => first), [{}]), /最多处理 9/);
+  await assert.rejects(processWorkflow(mock.canvas, [{ ...first, width: 10000, height: 10000 }], [{}]), /6400 万/);
+  assert.equal(mock.loaded.length, 0);
+  assert.equal(mock.exports.length, 0);
+  assert.equal(mock.canvas.width, 0);
+});
+
+test('workflow bounds permit the full 9-source by 6-variant batch and numeric input strings', async () => {
+  const mock = fakePlatform();
+  const results = await processWorkflow(mock.canvas, Array.from({ length: 9 }, (_, index) => ({ ...first, id: `source-${index}` })),
+    Array.from({ length: 6 }, (_, index) => ({ id: `variant-${index}`, resizeMode: 'exact', width: '12', height: '16', quality: '85.5', fontSize: 12.5 })));
+  assert.equal(results.length, 54);
+  assert.equal(mock.loaded.length, 9);
+  assert.equal(results[53].sourceId, 'source-8');
+  assert.equal(results[53].variantId, 'variant-5');
+  assert.equal(results[53].width, 12);
+  assert.equal(results[53].height, 16);
+  assert.equal(results[53].quality, 85.5);
+});
+
+test('workflow names and watermarks use Unicode character limits without truncating valid text', async () => {
+  const mock = fakePlatform();
+  const name = '\u{1f5bc}'.repeat(24);
+  const watermarkText = '\u{1f5bc}'.repeat(60);
+  const [result] = await processWorkflow(mock.canvas, [first], [{ name, watermarkEnabled: true, watermarkText }]);
+  assert.equal(result.variantName, name);
+  assert.equal(mock.exports[0].operations.find((operation) => operation.type === 'text').text, watermarkText);
+});
+
+test('workflow cancellation retains only completed variants and shares the image engine canvas lock', async () => {
+  const mock = fakePlatform();
+  const controller = new AbortController();
+  const running = processWorkflow(mock.canvas, [first, second], [{ id: 'one' }, { id: 'two' }], () => controller.abort(), { signal: controller.signal });
+  await assert.rejects(processImages(mock.canvas, [first], {}), (error) => error.code === 'BUSY');
+  await assert.rejects(processWorkflow(mock.canvas, [first], [{}]), (error) => error.code === 'BUSY');
+  await assert.rejects(running, (error) => {
+    assert.equal(error.code, 'CANCELLED');
+    assert.equal(error.partialResults.length, 1);
+    assert.equal(error.partialResults[0].variantId, 'one');
+    assert.ok(!mock.removed.includes(error.partialResults[0].path));
+    return true;
+  });
+  assert.equal(mock.exports.length, 1);
+  assert.equal((await processWorkflow(mock.canvas, [first], [{}])).length, 1);
+});
+
+test('workflow cancellation cleans in-flight exports and releases its lock after the native callback', async () => {
+  const mock = fakePlatform();
+  const controller = new AbortController();
+  let release;
+  let announce;
+  const started = new Promise((resolve) => { announce = resolve; });
+  const originalExport = global.wx.canvasToTempFilePath;
+  global.wx.canvasToTempFilePath = ({ success }) => {
+    release = () => success({ tempFilePath: 'workflow-cancelled.jpg' });
+    announce();
+  };
+  const running = processWorkflow(mock.canvas, [first], [{}], null, { signal: controller.signal });
+  await started;
+  controller.abort();
+  await assert.rejects(processWorkflow(mock.canvas, [first], [{}]), (error) => error.code === 'BUSY');
+  release();
+  await assert.rejects(running, (error) => error.code === 'CANCELLED' && error.partialResults.length === 0);
+  assert.ok(mock.removed.includes('workflow-cancelled.jpg'));
+  global.wx.canvasToTempFilePath = originalExport;
+  assert.equal((await processWorkflow(mock.canvas, [first], [{}])).length, 1);
+});
+
+test('workflow failure preserves earlier outputs and cleans intermediate quality-search files', async () => {
+  const mock = fakePlatform();
+  let fileInfoCalls = 0;
+  global.wx.getFileInfo = ({ success, fail }) => {
+    fileInfoCalls += 1;
+    if (fileInfoCalls === 3) fail(new Error('disk unavailable'));
+    else success({ size: 500000 });
+  };
+  await assert.rejects(processWorkflow(mock.canvas, [first], [
+    { id: 'complete', targetKB: 0 }, { id: 'failed', targetKB: 100 },
+  ]), (error) => {
+    assert.equal(error.partialResults.length, 1);
+    assert.equal(error.partialResults[0].variantId, 'complete');
+    return true;
+  });
+  assert.ok(!mock.removed.includes('output-1.jpg'));
+  assert.deepEqual(mock.removed.sort(), ['output-2.jpg', 'output-3.jpg']);
 });

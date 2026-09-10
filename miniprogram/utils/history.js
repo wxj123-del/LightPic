@@ -5,6 +5,7 @@ const TOOL_NAMES = {
   compress: '图片压缩', crop: '自由裁剪', resize: '修改尺寸',
   watermark: '添加水印', grid: '九宫格', collage: '图片拼接', convert: '格式转换',
   pixelate: '像素化',
+  batch: '批量处理', variants: '多规格输出',
 };
 
 let pending = Promise.resolve();
