@@ -23,10 +23,24 @@ function setup(overrides = {}) {
     getImageInfo: async (path) => ({ path, width: 1200, height: 800, size: 10000 }),
     processWorkflow: async (...args) => { runs.push(args); return [result]; },
   }, overrides);
+  const approved = new Set();
+  const safetyCalls = { images: [], texts: [] };
+  const fingerprint = (image) => [image.path, image.size, image.width, image.height].join('|');
+  const safety = {
+    async checkImages(images, options = {}) {
+      safetyCalls.images.push(images);
+      images.forEach((image) => approved.add(fingerprint(image)));
+      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检测通过' });
+    },
+    async checkText(text) { safetyCalls.texts.push(text); },
+    assertApproved(images) {
+      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检测图片'), { code: 'UNAPPROVED' });
+    },
+  };
   let definition;
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/workflow/index'), 'utf8'), {
     Page: (page) => { definition = page; }, wx,
-    require: (name) => name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : {
+    require: (name) => name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('content-safety') ? safety : {
       addHistory: async (outputs, mode) => { historyCalls.push({ outputs, mode }); return outputs; },
     },
   });
@@ -40,7 +54,7 @@ function setup(overrides = {}) {
     if (callback) callback();
   };
   page._canvasReady = Promise.resolve({}); page.onLoad({ mode: 'batch' });
-  return { page, store, wx, removed, runs, historyCalls, result, values };
+  return { page, store, wx, removed, runs, historyCalls, result, values, safety, safetyCalls, approved };
 }
 
 const option = (key, value, scope = 'config') => ({ currentTarget: { dataset: { key, scope } }, detail: { value } });
@@ -150,9 +164,9 @@ test('batch passes a clean preset snapshot and multi-spec exports only selected 
   assert.equal(historyCalls[1].mode, 'variants');
 });
 
-test('cancellation preserves completed outputs and keeps controls locked until the engine settles', async () => {
+test('cancellation discards unchecked outputs and keeps controls locked until the engine settles', async () => {
   let rejectWork;
-  const { page, result, historyCalls } = setup({ processWorkflow: () => new Promise((_, reject) => { rejectWork = reject; }) });
+  const { page, result, historyCalls, removed } = setup({ processWorkflow: () => new Promise((_, reject) => { rejectWork = reject; }) });
   await page.loadPaths(['/one.jpg']);
   const processing = page.process();
   await new Promise((resolve) => setImmediate(resolve));
@@ -164,9 +178,10 @@ test('cancellation preserves completed outputs and keeps controls locked until t
   rejectWork(Object.assign(new Error('cancelled'), { partialResults: [result] }));
   await processing;
   assert.equal(page.data.busy, false);
-  assert.equal(page.data.results.length, 1);
+  assert.equal(page.data.results.length, 0);
   assert.match(page.data.error, /处理已取消/);
-  assert.equal(historyCalls.length, 1);
+  assert.equal(historyCalls.length, 0);
+  assert.ok(removed.includes(result.path));
 });
 
 test('leaving during processing cleans temporary output without persisting hidden results', async () => {
@@ -189,12 +204,13 @@ test('import failures preserve previous images and release the importing lock', 
   await page.loadPaths(['/bad.jpg']);
   assert.equal(page.data.images[0].path, '/one.jpg');
   assert.equal(page.data.importing, false);
-  assert.match(page.data.error, /读取失败/);
+  assert.match(page.data.importError, /读取失败/);
 });
 
 test('album permission dialog locks edits and denied access always releases saving state', async () => {
-  const { page, wx, result } = setup();
+  const { page, wx, result, safety } = setup();
   page.data.results = [result];
+  await safety.checkImages([result]);
   wx.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': false } });
   wx.showModal = (args) => {
     assert.equal(page.data.saving, true);
@@ -205,4 +221,117 @@ test('album permission dialog locks edits and denied access always releases savi
   assert.equal(page.data.saving, false);
   assert.equal(page.data.config.edge, 1600);
   assert.equal(page.data.results.length, 1);
+});
+
+test('workflow import checks preserve old images and allow the same rejected or timed-out batch to retry', async () => {
+  for (const code of ['REJECTED', 'TIMEOUT']) {
+    const { page, safety } = setup();
+    await page.loadPaths(['/old.jpg']);
+    const pass = safety.checkImages;
+    let rejectCheck;
+    safety.checkImages = (images, options) => {
+      assert.equal(page.data.images[0].path, '/old.jpg');
+      options.onProgress({ completed: 1, total: 2, label: '等待检测结果' });
+      return new Promise((_, reject) => { rejectCheck = reject; });
+    };
+    const importing = page.loadPaths(['/candidate.jpg'], true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(page.data.importProgress, 50);
+    rejectCheck(Object.assign(new Error('图片检测暂未通过'), { code }));
+    await importing;
+    assert.equal(page.data.images.length, 1);
+    assert.equal(page.data.importing, false);
+    assert.equal(page.data.importCanRetry, true);
+    page.changeConfig(option('quality', 75));
+    assert.equal(page.data.importError, '图片检测暂未通过');
+    safety.checkImages = pass;
+    await page.retryImport();
+    assert.deepEqual(Array.from(page.data.images, (image) => image.path), ['/old.jpg', '/candidate.jpg']);
+    assert.equal(page.data.importStatus, '');
+  }
+});
+
+test('workflow cancel and unload during checks block late image publication', async () => {
+  for (const unload of [false, true]) {
+    const { page, safety } = setup();
+    let finish;
+    let signal;
+    safety.checkImages = (_images, options) => { signal = options.signal; return new Promise((resolve) => { finish = resolve; }); };
+    const importing = page.loadPaths(['/candidate.jpg']);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (unload) {
+      page.onUnload(); page.setData = () => assert.fail('unloaded page received setData');
+    } else page.cancelImport();
+    assert.equal(signal.aborted, true);
+    finish(); await importing;
+    assert.equal(page.data.images.length, 0);
+    if (!unload) assert.equal(page.data.importCanRetry, true);
+  }
+});
+
+test('workflow refuses unapproved sources and checks all distinct enabled watermark texts before generation', async () => {
+  const { page, safety, runs, historyCalls, approved } = setup();
+  await page.loadPaths(['/one.jpg']);
+  approved.clear(); await page.process();
+  assert.equal(runs.length, 0);
+  assert.equal(page.data.importCanRetry, true);
+  await page.retryImport();
+  page.switchMode({ currentTarget: { dataset: { mode: 'variants' } } });
+  page.data.variants[0].watermarkEnabled = true; page.data.variants[0].watermarkText = '相同水印';
+  page.data.variants[1].watermarkEnabled = true; page.data.variants[1].watermarkText = '相同水印';
+  page.data.variants[2].watermarkEnabled = true; page.data.variants[2].watermarkText = '另一水印';
+  const texts = [];
+  safety.checkText = async (text) => {
+    texts.push(text);
+    if (text === '另一水印') throw Object.assign(new Error('水印文字未通过检测'), { code: 'REJECTED' });
+  };
+  await page.process();
+  assert.deepEqual(texts, ['相同水印', '另一水印']);
+  assert.equal(runs.length, 0); assert.equal(historyCalls.length, 0);
+  assert.equal(page.data.busy, false); assert.match(page.data.error, /水印文字未通过/);
+});
+
+test('cancelling workflow watermark checks prevents rendering and releases the busy state', async () => {
+  const { page, safety, runs, historyCalls } = setup();
+  await page.loadPaths(['/one.jpg']); page.changeConfig(option('watermarkEnabled', true));
+  let finish;
+  safety.checkText = () => new Promise((resolve) => { finish = resolve; });
+  const processing = page.process();
+  page.cancelProcess(); finish(); await processing;
+  assert.equal(runs.length, 0); assert.equal(historyCalls.length, 0);
+  assert.equal(page.data.busy, false); assert.match(page.data.error, /取消/);
+});
+
+test('workflow rejects generated output without exposing, storing or leaking the temporary file', async () => {
+  const { page, safety, result, removed, historyCalls } = setup();
+  await page.loadPaths(['/one.jpg']);
+  let rejectCheck;
+  safety.checkImages = () => new Promise((_, reject) => { rejectCheck = reject; });
+  const processing = page.process();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(page.data.results.length, 0); assert.equal(historyCalls.length, 0);
+  rejectCheck(Object.assign(new Error('成品检测超时'), { code: 'TIMEOUT' }));
+  await processing;
+  assert.equal(page.data.results.length, 0); assert.equal(historyCalls.length, 0);
+  assert.ok(removed.includes(result.path));
+  assert.match(page.data.error, /成品检测超时/); assert.equal(page.data.busy, false);
+});
+
+test('unloading during workflow output checks discards late results and expired outputs cannot save', async () => {
+  const { page, safety, result, removed, historyCalls } = setup();
+  await page.loadPaths(['/one.jpg']);
+  let finish;
+  safety.checkImages = () => new Promise((resolve) => { finish = resolve; });
+  const processing = page.process();
+  await new Promise((resolve) => setImmediate(resolve));
+  page.onUnload(); page.setData = () => assert.fail('unloaded page received setData');
+  finish(); await processing;
+  assert.equal(historyCalls.length, 0); assert.ok(removed.includes(result.path));
+  const other = setup();
+  await other.page.loadPaths(['/one.jpg']); await other.page.process();
+  other.approved.clear();
+  other.wx.getSetting = () => assert.fail('album access requested for expired approval');
+  await other.page.saveResults({ currentTarget: { dataset: {} } });
+  assert.equal(other.page.data.saving, false);
+  assert.match(other.page.data.error, /重新生成/);
 });

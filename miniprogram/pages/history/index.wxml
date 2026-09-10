@@ -1,6 +1,8 @@
 <view class="history-page">
   <view class="history-heading"><text class="page-title">处理历史</text><button wx:if="{{entries.length}}" class="clear-button" bindtap="clear" disabled="{{busy}}"><image src="/images/ui/trash.svg" /><text>清空</text></button></view>
   <view class="history-summary"><text>{{entries.length}} 张图片</text><text class="summary-dot">·</text><text>{{totalSize}}</text><text class="capacity">最多 20 张 / 60 MB</text></view>
+  <view wx:if="{{checking}}" class="check-status" role="status"><text>{{checkLabel}}</text><button bindtap="cancelCheck">取消检测</button></view>
+  <view wx:if="{{checkError}}" class="check-error" role="alert">{{checkError}}</view>
   <view wx:if="{{loading}}" class="empty-state"><view class="loading-dot" /><text class="empty-title">正在读取记录</text></view>
   <view wx:elif="{{!entries.length}}" class="empty-state"><view class="empty-icon"><image src="/images/ui/clock.svg" /></view><view class="empty-title">还没有处理记录</view><button class="start-button" bindtap="startEditing"><image src="/images/ui/plus.svg" /><text>选择图片</text></button></view>
   <view wx:else class="history-list">
@@ -13,6 +15,6 @@
         <view class="entry-actions"><button class="edit-button" data-path="{{item.path}}" bindtap="edit" disabled="{{busy}}">继续编辑<image src="/images/ui/arrow-right.svg" /></button><view class="icon-actions"><button class="action-icon" data-path="{{item.path}}" bindtap="save" disabled="{{busy}}" aria-label="保存到相册"><image src="/images/ui/download.svg" /></button><button class="action-icon delete-icon" data-id="{{item.id}}" bindtap="remove" disabled="{{busy}}" aria-label="删除记录"><image src="/images/ui/trash.svg" /></button></view></view>
       </view>
     </view>
-    <view class="list-end">仅保存在当前设备</view>
+    <view class="list-end">历史记录保存在当前设备</view>
   </view>
 </view>

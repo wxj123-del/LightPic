@@ -44,6 +44,11 @@
 </view>
 <view class="workflow-body">
   <view class="section-heading"><text>原图<text class="count-label">{{images.length}} / 9</text></text><button class="text-button" bindtap="chooseImages" disabled="{{busy || importing || saving || images.length >= 9}}"><image src="/images/ui/plus.svg" />{{images.length ? '添加图片' : '选择图片'}}</button></view>
+  <view wx:if="{{importStatus}}" class="safety-status {{importStatus === 'failed' ? 'safety-failed' : ''}}">
+    <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#137d68" /></view>
+    <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检测</button>
+    <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving}}">重新检测</button>
+  </view>
   <view wx:if="{{!images.length}}" class="workflow-empty">
     <image src="/images/sample.jpg" mode="aspectFill" />
     <view><text>还未选择图片</text><button class="demo-button" bindtap="useDemo" disabled="{{importing}}">使用示例图片<image src="/images/ui/arrow-right.svg" /></button></view>
@@ -84,7 +89,7 @@
 </view>
 <view class="bottom-bar" wx:if="{{!draft}}">
   <view wx:if="{{busy}}" class="progress-row"><view>{{progressLabel}}<progress percent="{{progress}}" activeColor="#137d68" stroke-width="4" /></view><button bindtap="cancelProcess">取消</button></view>
-  <block wx:else><view class="bottom-info"><text>{{images.length}} 张原图 → {{outputCount}} 张</text><text class="bottom-caption">{{mode === 'batch' ? presetName : selectedCount + ' 个输出规格'}}</text></view><button class="primary export-button" bindtap="process" disabled="{{importing || saving || !outputCount}}"><image src="/images/ui/sparkles-white.svg" />{{importing ? '读取中' : '生成图片'}}</button></block>
+  <block wx:else><view class="bottom-info"><text>{{images.length}} 张原图 → {{outputCount}} 张</text><text class="bottom-caption">{{importing ? importLabel : (mode === 'batch' ? presetName : selectedCount + ' 个输出规格')}}</text></view><button class="primary export-button" bindtap="process" disabled="{{importing || saving || !outputCount}}"><image src="/images/ui/sparkles-white.svg" />{{importing ? '检测中' : '生成图片'}}</button></block>
 </view>
 <view wx:if="{{draft}}" class="sheet-mask" catchtouchmove="noop">
   <view class="variant-sheet"><view class="sheet-heading"><text>{{draftIndex < 0 ? '新建规格' : '编辑规格'}}</text><button class="icon-button" aria-label="关闭规格编辑" bindtap="closeDraft"><image src="/images/ui/x.svg" /></button></view>

@@ -1,6 +1,7 @@
 const engine = require('../../utils/image-engine');
 const store = require('../../utils/workflow-presets');
 const history = require('../../utils/history');
+const safety = require('../../utils/content-safety');
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const sizeText = (bytes) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -27,6 +28,7 @@ Page({
     config: clone(store.DEFAULT_CONFIG), variants: [], variantViews: [], selectedCount: 0, outputCount: 0,
     draft: null, draftIndex: -1, draftError: '', error: '', results: [], resultSummary: '',
     busy: false, importing: false, saving: false, progress: 0, progressLabel: '',
+    importStatus: '', importProgress: 0, importLabel: '', importError: '', importCanRetry: false,
     colors: ['#ffffff', '#202522', '#e05252', '#f2bd49', '#137d68', '#457bd5'],
     positionNames: ['右下角', '居中', '平铺'], positionIds: POSITIONS,
   },
@@ -52,6 +54,8 @@ Page({
   onUnload() {
     this._gone = true;
     if (this._signal) this._signal.aborted = true;
+    if (this._importSignal) this._importSignal.aborted = true;
+    this._pendingImport = null;
     if (!this.data.busy && !this.data.saving) this.cleanupResults(this.data.results);
   },
   locked() { return this.data.busy || this.data.importing || this.data.saving; },
@@ -91,21 +95,52 @@ Page({
   },
   useDemo() { return this.loadPaths(['/images/sample.jpg']); },
   async loadPaths(paths, append = false) {
-    if (this.locked()) return;
-    this.setData({ importing: true, error: '' });
+    if (this.locked() || this._gone) return;
+    this._pendingImport = { paths: Array.isArray(paths) ? paths.slice() : paths, append };
+    return this.checkPendingImages();
+  },
+  async checkPendingImages() {
+    if (this.locked() || this._gone || !this._pendingImport) return;
+    const pending = this._pendingImport;
+    const signal = this._importSignal = { aborted: false };
+    const checkActive = () => {
+      if (this._gone || signal.aborted) throw Object.assign(new Error('检测已取消'), { code: 'CANCELLED' });
+    };
+    this.setData({ importing: true, error: '', importStatus: 'checking', importProgress: 0, importLabel: '读取待检测图片', importError: '', importCanRetry: false });
     try {
-      const images = append ? this.data.images.slice() : [];
-      if (!Array.isArray(paths) || !paths.length || images.length + paths.length > 9) throw new Error('请选择 1 至 9 张图片');
-      for (const path of paths) {
-        const info = await engine.getImageInfo(path);
-        if (info.width * info.height > 64000000) throw new Error('原图超过 6400 万像素，请先降低分辨率');
-        this._sourceSequence = (this._sourceSequence || 0) + 1;
-        images.push(Object.assign({}, info, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`, name: `图片 ${this._sourceSequence}`, sizeText: sizeText(info.size) }));
+      if (!Array.isArray(pending.paths) || !pending.paths.length || pending.paths.length + (pending.append ? this.data.images.length : 0) > 9) throw new Error('请选择 1 至 9 张图片');
+      if (!pending.added) {
+        const added = [];
+        for (const path of pending.paths) {
+          checkActive();
+          const info = await engine.getImageInfo(path);
+          checkActive();
+          if (info.width * info.height > 64000000) throw new Error('原图超过 6400 万像素，请先降低分辨率');
+          this._sourceSequence = (this._sourceSequence || 0) + 1;
+          added.push(Object.assign({}, info, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`, name: `图片 ${this._sourceSequence}`, sizeText: sizeText(info.size) }));
+        }
+        pending.added = added;
       }
-      if (this._gone) return;
-      this.setData({ images, activeIndex: 0 }); this.invalidate();
-    } catch (err) { this.showError(err, '读取图片失败，请选择 JPG 或 PNG'); }
+      checkActive();
+      this.setData({ importLabel: '正在检测图片' });
+      await safety.checkImages(pending.added, { signal, onProgress: (progress) => {
+        if (!this._gone && !signal.aborted) this.setData({ importProgress: progress.total ? Math.round(progress.completed * 100 / progress.total) : 0, importLabel: progress.label || '正在检测图片' });
+      } });
+      checkActive();
+      safety.assertApproved(pending.added);
+      const images = (pending.append ? this.data.images : []).concat(pending.added);
+      this._pendingImport = null;
+      this.setData({ images, activeIndex: 0, importStatus: '', importError: '', importCanRetry: false }); this.invalidate();
+    } catch (err) {
+      if (!this._gone) this.setData({ importStatus: 'failed', importError: signal.aborted || err.code === 'CANCELLED' ? '检测已取消，图片尚未导入' : (err.message || '读取图片失败，请选择 JPG 或 PNG'), importCanRetry: true });
+    }
     finally { if (!this._gone) this.setData({ importing: false }); }
+  },
+  retryImport() { return this.checkPendingImages(); },
+  cancelImport() {
+    if (!this.data.importing || this._gone) return;
+    if (this._importSignal) this._importSignal.aborted = true;
+    this.setData({ importLabel: '正在取消检测' });
   },
   selectImage(e) { if (!this.locked()) this.setData({ activeIndex: Number(e.currentTarget.dataset.index) }); },
   removeImage(e) {
@@ -209,7 +244,7 @@ Page({
     } catch (err) { this.showError(err, '删除规格失败'); }
   },
   async process() {
-    if (this.locked() || this.data.draft) return;
+    if (this.locked() || this.data.draft || this._gone) return;
     if (!this.data.images.length) { this.showError(new Error('请先选择图片')); return; }
     let variants;
     try {
@@ -217,24 +252,55 @@ Page({
         : this.data.variants.filter((item) => item.selected).map((item) => Object.assign({}, store.validateConfig(item), { id: item.id, name: item.name }));
       if (!variants.length) throw new Error('请至少选择一个输出规格');
     } catch (err) { this.showError(err, '处理参数无效'); return; }
+    const images = this.data.images.slice();
+    try { safety.assertApproved(images); }
+    catch (err) {
+      this._pendingImport = { paths: images.map((image) => image.path), added: images, append: false };
+      this.setData({ importStatus: 'failed', importError: err.message || '请重新检测图片', importCanRetry: true });
+      return;
+    }
     this.invalidate();
     this._signal = { aborted: false };
     this.setData({ busy: true, progress: 0, progressLabel: '准备图片', error: '' });
     let outputs = [];
     let failure = '';
     try {
+      const texts = Array.from(new Set(variants.filter((variant) => variant.watermarkEnabled).map((variant) => variant.watermarkText.trim())));
+      for (let index = 0; index < texts.length; index += 1) {
+        this.setData({ progressLabel: `正在检测水印文字 ${index + 1}/${texts.length}` });
+        await safety.checkText(texts[index], { signal: this._signal });
+        if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
+      }
+      if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
+      safety.assertApproved(images);
       if (!this._canvasReady) throw new Error('画布未就绪，请稍后重试');
-      outputs = await engine.processWorkflow(await this._canvasReady, this.data.images, variants, (progress) => {
+      const canvas = await this._canvasReady;
+      if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
+      this.setData({ progressLabel: '准备图片' });
+      outputs = await engine.processWorkflow(canvas, images, variants, (progress) => {
         if (!this._gone) this.setData({ progress: Math.round(progress.completed * 100 / progress.total), progressLabel: progress.label });
       }, { signal: this._signal });
     } catch (err) {
       outputs = err.partialResults || [];
       failure = this._signal.aborted ? '处理已取消' : (err.message || '处理失败，请重试');
     }
+    let accepted = false;
     try {
-      if (this._gone) { this.cleanupResults(outputs); return; }
+      if (this._gone || this._signal.aborted) {
+        if (!this._gone) this.setData({ error: '处理已取消，未经检测的结果未保留' });
+        return;
+      }
+      if (outputs.length) {
+        this.setData({ progress: 0, progressLabel: '正在检测处理结果' });
+        await safety.checkImages(outputs, { signal: this._signal, onProgress: (progress) => {
+          if (!this._gone && !this._signal.aborted) this.setData({ progress: progress.total ? Math.round(progress.completed * 100 / progress.total) : 0, progressLabel: `检测处理结果：${progress.label || '检测中'}` });
+        } });
+        if (this._gone || this._signal.aborted) return;
+        safety.assertApproved(outputs);
+      }
       const results = outputs.map((item, index) => Object.assign({}, item, { id: index, sizeText: sizeText(item.size), formatText: item.format.toUpperCase() }));
       const unmet = results.filter((item) => item.targetMet === false).length;
+      accepted = true;
       this.setData({ results, resultSummary: `${results.length} 张 · ${sizeText(results.reduce((sum, item) => sum + item.size, 0))}${unmet ? ` · ${unmet} 张超出体积` : ''}`,
         error: failure ? `${failure}${results.length ? `，已完成的 ${results.length} 张仍可保存` : ''}` : '' });
       if (results.length) {
@@ -244,9 +310,12 @@ Page({
         } catch (_) { if (!this._gone) this.setData({ error: [failure, '历史保存失败，生成结果仍可保存到相册'].filter(Boolean).join('；') }); }
         if (!this._gone) wx.pageScrollTo({ selector: '#workflowResults', duration: 200 });
       }
+    } catch (err) {
+      if (!this._gone) this.showError(new Error(this._signal.aborted || err.code === 'CANCELLED' ? '处理已取消，未经检测的结果未保留' : (err.message || '处理结果未通过检测') + '，请重新生成并检测'));
     } finally {
-      if (!this._gone) this.setData({ busy: false });
-      else this.cleanupResults(outputs);
+      if (!accepted) this.cleanupResults(outputs);
+      if (!this._gone) this.setData(Object.assign({ busy: false }, this._signal.aborted && !accepted ? { error: '处理已取消，未经检测的结果未保留' } : {}));
+      else if (accepted) this.cleanupResults(outputs);
     }
   },
   cancelProcess() { if (this._signal) this._signal.aborted = true; this.setData({ progressLabel: '正在取消' }); },
@@ -256,6 +325,9 @@ Page({
     this.setData({ saving: true, error: '' });
     let saved = 0;
     try {
+      const index = e.currentTarget.dataset.index;
+      const results = index === undefined ? this.data.results : [this.data.results[Number(index)]];
+      safety.assertApproved(results);
       const setting = await wxCall('getSetting');
       if (setting.authSetting['scope.writePhotosAlbum'] === false) {
         const answer = await wxCall('showModal', { title: '需要相册权限', content: '开启后可保存处理结果。', confirmText: '去设置' });
@@ -263,14 +335,13 @@ Page({
         const opened = await wxCall('openSetting');
         if (!opened.authSetting['scope.writePhotosAlbum']) return;
       }
-      const index = e.currentTarget.dataset.index;
-      const results = index === undefined ? this.data.results : [this.data.results[Number(index)]];
       for (const result of results) {
         if (this._gone) break;
+        safety.assertApproved([result]);
         await wxCall('saveImageToPhotosAlbum', { filePath: result.path }); saved += 1;
       }
       if (!this._gone) wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
-    } catch (err) { this.showError(new Error(`已保存 ${saved} 张，其余未保存，请检查相册权限或重试`)); }
+    } catch (err) { this.showError(err && err.code ? new Error((err.message || '结果需要重新检测') + '，请重新生成并检测') : new Error(`已保存 ${saved} 张，其余未保存，请检查相册权限或重试`)); }
     finally {
       if (!this._gone) this.setData({ saving: false });
       else this.cleanupResults(this.data.results);

@@ -20,8 +20,22 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     }),
   };
   const history = { addHistory: async (results) => { calls.push(results); return results; } };
+  const approved = new Set();
+  const safetyCalls = { images: [], texts: [] };
+  const fingerprint = (image) => [image.path, image.size, image.width, image.height].join('|');
+  const safety = {
+    async checkImages(images, options = {}) {
+      safetyCalls.images.push(images);
+      images.forEach((image) => approved.add(fingerprint(image)));
+      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检测通过' });
+    },
+    async checkText(text) { safetyCalls.texts.push(text); },
+    assertApproved(images) {
+      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检测图片'), { code: 'UNAPPROVED' });
+    },
+  };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
-    require: (name) => name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('history') ? history : geometry,
+    require: (name) => name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('content-safety') ? safety : name.includes('history') ? history : geometry,
     wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
@@ -34,8 +48,9 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   };
   page.data.active = { id: 'a', path: '/source.png', width: 1200, height: 800, size: 10000 };
   page.data.images = [page.data.active]; page._canvasReady = Promise.resolve({});
+  approved.add(fingerprint(page.data.active));
   page._frame = { width: 300, height: 200, scale: 0.25 };
-  return { page, calls, platform };
+  return { page, calls, platform, safety, safetyCalls, approved };
 }
 
 test('crop preset and drag preserve ratio and clamp within source edges', () => {
@@ -96,7 +111,7 @@ test('import failure preserves existing selection and clears import lock', async
   await page.loadPaths(['/broken.jpg']);
   assert.equal(page.data.images[0].id, 'a');
   assert.equal(page.data.importing, false);
-  assert.match(page.data.error, /图片读取失败/);
+  assert.match(page.data.importError, /图片读取失败/);
 });
 
 test('selecting another crop source invalidates the previous image result', () => {
@@ -221,4 +236,124 @@ test('synchronous native preview failures release the lock and allow another exp
   assert.equal(page._pixelExportPending, false);
   platform.canvasToTempFilePath = (options) => options.success({ tempFilePath: '/retry.png' });
   assert.equal((await page.exportPixelPreview({}, { width: 720, height: 480 })).tempFilePath, '/retry.png');
+});
+
+test('image checks keep candidates private, report progress and allow retry after rejection or timeout', async () => {
+  for (const code of ['REJECTED', 'REVIEW', 'TIMEOUT', 'UNAVAILABLE']) {
+    const { page, safety } = pageWith({ getImageInfo: async (path) => ({ path, width: 400, height: 300, size: 1024 }) });
+    const original = page.data.images[0];
+    const pass = safety.checkImages;
+    let rejectCheck;
+    safety.checkImages = (images, options) => {
+      assert.equal(page.data.images[0], original);
+      assert.equal(page.data.importing, true);
+      options.onProgress({ completed: 1, total: 2, label: '正在检测第 2 张' });
+      return new Promise((_, reject) => { rejectCheck = reject; });
+    };
+    const importing = page.loadPaths(['/candidate.jpg']);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(page.data.importProgress, 50);
+    assert.equal(page.data.importLabel, '正在检测第 2 张');
+    rejectCheck(Object.assign(new Error('图片未通过检测'), { code }));
+    await importing;
+    assert.equal(page.data.images[0], original);
+    assert.equal(page.data.importing, false);
+    assert.equal(page.data.importCanRetry, true);
+    assert.equal(page.data.importStatus, 'failed');
+    page.updateOption('quality', 65);
+    assert.equal(page.data.importError, '图片未通过检测');
+    safety.checkImages = pass;
+    await page.retryImport();
+    assert.equal(page.data.images[0].path, '/candidate.jpg');
+    assert.equal(page.data.importCanRetry, false);
+    assert.equal(page._pendingImport, null);
+  }
+});
+
+test('unloading or cancelling an image check never imports late-approved candidates', async () => {
+  for (const unload of [false, true]) {
+    const { page, safety } = pageWith({ getImageInfo: async (path) => ({ path, width: 400, height: 300, size: 1024 }) });
+    let finish;
+    let signal;
+    safety.checkImages = (_images, options) => { signal = options.signal; return new Promise((resolve) => { finish = resolve; }); };
+    const importing = page.loadPaths(['/candidate.jpg']);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (unload) {
+      page.onUnload();
+      page.setData = () => assert.fail('unloaded page received setData');
+    } else page.cancelImport();
+    assert.equal(signal.aborted, true);
+    finish(); await importing;
+    assert.equal(page.data.images[0].path, '/source.png');
+    if (!unload) {
+      assert.equal(page.data.importing, false);
+      assert.equal(page.data.importCanRetry, true);
+      assert.match(page.data.importError, /取消/);
+    }
+  }
+});
+
+test('unapproved input cannot invoke the engine and can be rechecked from the import status', async () => {
+  let runs = 0;
+  const { page, approved } = pageWith({ processImages: async () => { runs += 1; return []; } });
+  approved.clear();
+  await page.process();
+  assert.equal(runs, 0);
+  assert.equal(page.data.importCanRetry, true);
+  assert.match(page.data.importError, /重新检测/);
+  await page.retryImport();
+  assert.equal(page.data.importStatus, '');
+});
+
+test('watermark rejection and cancellation block both rendering and history writes', async () => {
+  let runs = 0;
+  const { page, safety, calls } = pageWith({ processImages: async () => { runs += 1; return []; } });
+  page.data.tool = 'watermark';
+  safety.checkText = async () => { throw Object.assign(new Error('水印文字未通过检测'), { code: 'REJECTED' }); };
+  await page.process();
+  assert.equal(runs, 0); assert.equal(calls.length, 0);
+  assert.equal(page.data.busy, false); assert.match(page.data.error, /水印文字未通过/);
+  let finish;
+  safety.checkText = () => new Promise((resolve) => { finish = resolve; });
+  const processing = page.process();
+  page.cancelProcess(); finish(); await processing;
+  assert.equal(runs, 0); assert.equal(calls.length, 0);
+  assert.equal(page.data.busy, false); assert.match(page.data.error, /取消/);
+});
+
+test('generated outputs stay private until approved and rejected results are removed without history', async () => {
+  const output = { path: '/rendered.jpg', width: 400, height: 300, size: 1024, format: 'jpg' };
+  const { page, safety, calls } = pageWith({ processImages: async () => [output] });
+  let rejectCheck;
+  safety.checkImages = () => new Promise((_, reject) => { rejectCheck = reject; });
+  const processing = page.process();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(page.data.busy, true);
+  assert.equal(page.data.results.length, 0);
+  assert.equal(calls.length, 0);
+  rejectCheck(Object.assign(new Error('处理结果未通过检测'), { code: 'REJECTED' }));
+  await processing;
+  assert.equal(page.data.busy, false);
+  assert.equal(page.data.results.length, 0);
+  assert.deepEqual(calls, [{ deleted: '/rendered.jpg' }]);
+});
+
+test('cancelled output checks discard late results and expired results cannot save to album', async () => {
+  const output = { path: '/rendered.jpg', width: 400, height: 300, size: 1024, format: 'jpg' };
+  const { page, safety, calls, platform, approved } = pageWith({ processImages: async () => [output] });
+  let finish;
+  const pass = safety.checkImages;
+  safety.checkImages = () => new Promise((resolve) => { finish = resolve; });
+  const processing = page.process();
+  await new Promise((resolve) => setImmediate(resolve));
+  page.cancelProcess(); finish(); await processing;
+  assert.equal(page.data.results.length, 0);
+  assert.deepEqual(calls, [{ deleted: '/rendered.jpg' }]);
+  safety.checkImages = pass;
+  await page.process();
+  approved.clear();
+  platform.getSetting = () => assert.fail('album access requested for expired approval');
+  await page.saveResults({ currentTarget: { dataset: {} } });
+  assert.equal(page.data.results.length, 0);
+  assert.match(page.data.error, /重新生成/);
 });

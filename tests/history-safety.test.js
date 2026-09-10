@@ -1,0 +1,51 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function setup(check) {
+  const image = { path: '/history.jpg', width: 600, height: 400, size: 9000 };
+  const calls = [];
+  let definition;
+  vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/history/index'), 'utf8'), {
+    Page: (page) => { definition = page; },
+    require: (name) => name.includes('content-safety') ? {
+      checkImages: async (...args) => { calls.push('check'); if (check) await check(...args); },
+      assertApproved: () => calls.push('approved'),
+    } : name.includes('image-engine') ? { getImageInfo: async () => image } : {},
+    wx: {
+      saveImageToPhotosAlbum: (args) => { calls.push('save'); args.success(); },
+      showToast() {},
+    },
+  });
+  const page = Object.assign({}, definition, { data: { ...structuredClone(definition.data), entries: [image] } });
+  page.setData = function(values) { assert.ok(!this._gone, 'unloaded page must not receive UI updates'); Object.assign(this.data, values); };
+  return { page, calls, event: { currentTarget: { dataset: { path: image.path } } } };
+}
+
+test('history save checks the real file before album access', async () => {
+  const { page, calls, event } = setup();
+  await page.save(event);
+  assert.deepEqual(calls, ['check', 'approved', 'save']);
+  assert.equal(page.data.busy, false);
+});
+
+test('history rejection keeps the album untouched and shows a persistent error', async () => {
+  const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容未通过合规检测'), { code: 'REJECTED' }); });
+  await page.save(event);
+  assert.deepEqual(calls, ['check']);
+  assert.match(page.data.checkError, /未通过/);
+  assert.equal(page.data.checking, false);
+});
+
+test('leaving history during review aborts and does not save or update the page', async () => {
+  let release;
+  let signal;
+  const { page, calls, event } = setup(async (_, options) => { signal = options.signal; await new Promise((resolve) => { release = resolve; }); });
+  const saving = page.save(event);
+  await new Promise(setImmediate);
+  page.onUnload();
+  assert.equal(signal.aborted, true);
+  release(); await saving;
+  assert.deepEqual(calls, ['check']);
+});

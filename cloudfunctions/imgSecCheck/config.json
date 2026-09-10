@@ -1,7 +1,11 @@
 {
   "permissions": {
     "openapi": [
-      "security.imgSecCheck"
+      "security.mediaCheckAsync",
+      "security.msgSecCheck"
     ]
-  }
+  },
+  "triggers": [
+    { "name": "contentSafetyCleanup", "type": "timer", "config": "0 */5 * * * * *" }
+  ]
 }

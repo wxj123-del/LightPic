@@ -1,4 +1,6 @@
 const { listHistory, removeHistory, clearHistory } = require('../../utils/history');
+const safety = require('../../utils/content-safety');
+const engine = require('../../utils/image-engine');
 
 function showFailure(error, fallback) {
   wx.showToast({ title: error.message || fallback, icon: 'none' });
@@ -11,8 +13,9 @@ function saveToAlbum(path) {
 }
 
 Page({
-  data: { entries: [], totalSize: '0 KB', loading: true, busy: false },
+  data: { entries: [], totalSize: '0 KB', loading: true, busy: false, checking: false, checkLabel: '', checkError: '' },
   onShow() { this.refresh(); },
+  onUnload() { this._gone = true; if (this._checkSignal) this._checkSignal.aborted = true; },
   async refresh() {
     try {
       const entries = await listHistory();
@@ -31,19 +34,33 @@ Page({
   },
   async save(event) {
     if (this.data.busy) return;
-    this.setData({ busy: true });
+    this._checkSignal = { aborted: false };
+    this.setData({ busy: true, checking: true, checkLabel: '正在检测内容', checkError: '' });
     try {
-      await saveToAlbum(event.currentTarget.dataset.path);
+      const path = event.currentTarget.dataset.path;
+      if (!this.data.entries.some((entry) => entry.path === path)) throw new Error('图片记录不存在，请刷新后重试');
+      const image = await engine.getImageInfo(path);
+      await safety.checkImages([image], { signal: this._checkSignal, onProgress: ({ label }) => {
+        if (!this._gone) this.setData({ checkLabel: label });
+      } });
+      if (this._gone || this._checkSignal.aborted) return;
+      safety.assertApproved([image]);
+      this.setData({ checking: false });
+      await saveToAlbum(path);
+      if (this._gone) return;
       wx.showToast({ title: '已保存到相册', icon: 'success' });
     } catch (error) {
+      if (this._gone) return;
+      if (error.code === 'CANCELLED') return;
       if (/auth deny|authorize|auth denied|permission|scope\.writePhotosAlbum/i.test(error.errMsg || '')) {
         wx.showModal({
           title: '需要相册权限', content: '开启相册权限后，可以将图片保存到手机相册。', confirmText: '去设置',
           success: (result) => { if (result.confirm) wx.openSetting({}); },
         });
-      } else if (!/cancel/i.test(error.errMsg || '')) showFailure(error, '保存失败，请重试');
-    } finally { this.setData({ busy: false }); }
+      } else if (!/cancel/i.test(error.errMsg || '')) this.setData({ checkError: error.message || '保存失败，请重试' });
+    } finally { if (!this._gone) this.setData({ busy: false, checking: false }); }
   },
+  cancelCheck() { if (this._checkSignal) this._checkSignal.aborted = true; },
   remove(event) {
     if (this.data.busy) return;
     const id = event.currentTarget.dataset.id;

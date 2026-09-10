@@ -7,7 +7,8 @@
     "test": "node --test tests/*.test.js",
     "test:wechat": "node scripts/wechat-smoke.js",
     "test:pixelate": "node scripts/wechat-pixelate-smoke.js",
-    "test:workflow": "node scripts/wechat-workflow-smoke.js"
+    "test:workflow": "node scripts/wechat-workflow-smoke.js",
+    "test:safety-ui": "node scripts/wechat-content-safety-smoke.js"
   },
   "devDependencies": {
     "lucide-static": "^0.468.0",
