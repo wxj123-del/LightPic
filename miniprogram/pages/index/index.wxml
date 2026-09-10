@@ -1,31 +1,36 @@
 <view class="home-page">
   <view class="brand-row">
-    <view class="brand"><view class="brand-mark"><image src="/images/ui/image.svg" class="brand-icon" /></view><view class="brand-text">LightPic<text class="brand-cn">轻图</text></view></view>
-    <button class="icon-button" aria-label="处理历史" bindtap="openHistory"><image src="/images/ui/clock.svg" /></button>
+    <image class="brand-logo" src="/images/logo.png" mode="aspectFit" aria-label="LightPic Logo" />
+    <view class="brand-name">LightPic<text>轻图</text></view>
   </view>
-  <view class="heading-row"><text class="page-heading">图片工具</text><view class="local-tag"><view class="status-dot" /><text>内容安全检测</text></view></view>
-  <view class="workflow-tools">
-    <button class="workflow-tool" data-mode="batch" bindtap="openWorkflow"><image src="/images/tools/batch.svg" /><view><text>批量处理预设</text><text class="workflow-detail">尺寸 · 水印 · 压缩</text></view><image class="workflow-arrow" src="/images/ui/arrow-right.svg" /></button>
-    <button class="workflow-tool" data-mode="variants" bindtap="openWorkflow"><image src="/images/tools/variants.svg" /><view><text>一图多规格</text><text class="workflow-detail">头像 · 方形 · 竖版</text></view><image class="workflow-arrow" src="/images/ui/arrow-right.svg" /></button>
-  </view>
-  <button class="compress-tool" data-tool="compress" bindtap="openTool" aria-label="图片压缩">
-    <view class="compress-copy"><view class="compress-title">图片压缩</view><view class="compress-detail">JPG / PNG</view><view class="compress-action">选择图片<image src="/images/ui/arrow-right.svg" /></view></view>
-    <view class="compress-visual"><image src="/images/tools/compress.svg" mode="aspectFit" /></view>
-  </button>
-  <view class="tool-grid">
-    <button wx:for="{{tools}}" wx:key="id" class="tool {{item.id === 'pixelate' ? 'wide-tool' : ''}}" data-tool="{{item.id}}" bindtap="openTool" aria-label="{{item.name}}">
-      <view class="tool-icon {{item.color}}"><image src="/images/tools/{{item.id}}.svg" /></view><view class="tool-name">{{item.name}}</view><view class="tool-detail">{{item.detail}}</view>
-    </button>
-  </view>
-  <view class="sample-section">
-    <view class="section-heading"><text>示例图片</text></view>
-    <button class="sample-button" bindtap="openDemo" aria-label="使用示例图片裁剪"><image class="sample-image" src="/images/sample.jpg" mode="aspectFill" /><view class="sample-copy"><view class="sample-title">建筑 · 示例图片</view><view class="sample-detail">裁剪</view></view><view class="sample-arrow"><image src="/images/ui/arrow-right.svg" /></view></button>
-  </view>
-  <view class="recent-section">
-    <view class="section-heading"><text>最近处理</text><button class="text-button" bindtap="openHistory">全部<text wx:if="{{historyCount}}"> {{historyCount}}</text><image src="/images/ui/arrow-right.svg" /></button></view>
-    <view wx:if="{{recent.length}}" class="recent-grid">
-      <button wx:for="{{recent}}" wx:key="id" class="recent-item" data-path="{{item.path}}" bindtap="previewRecent" aria-label="预览{{item.label}}"><view class="recent-preview"><image src="{{item.path}}" mode="aspectFill" /><text class="format-tag">{{item.format}}</text></view><view class="recent-label">{{item.label}}</view><view class="recent-date">{{item.dateText}}</view></button>
+
+  <view class="tools-section">
+    <view class="section-heading">
+      <text>图片工具</text>
+      <button class="text-button" bindtap="openDemo" aria-label="使用示例图片"><image src="/images/sample.jpg" class="sample-thumbnail" mode="aspectFill" /><text>试用示例</text><image src="/images/ui/chevron-down.svg" class="chevron" /></button>
     </view>
-    <view wx:else class="empty-recent"><image src="/images/ui/image.svg" /><text>还没有处理记录</text></view>
+    <view class="tool-grid">
+      <button wx:for="{{tools}}" wx:key="id" class="tool" data-tool="{{item.id}}" bindtap="openTool" hover-class="tool-pressed" aria-label="{{item.name}}">
+        <view class="tool-icon {{item.color}}"><image src="/images/tools/{{item.id}}.svg" /></view>
+        <text class="tool-name">{{item.name}}</text>
+      </button>
+    </view>
+  </view>
+
+  <view class="workflow-section">
+    <view class="section-heading"><text>批量工具</text></view>
+    <button class="workflow-tool" data-mode="batch" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/batch.svg" /><text>批量处理</text><text class="workflow-detail">预设复用</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
+    <button class="workflow-tool" data-mode="variants" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/variants.svg" /><text>一图多规格</text><text class="workflow-detail">多种尺寸</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
+  </view>
+
+  <view class="recent-section">
+    <view class="section-heading"><text>最近处理</text><button class="text-button" bindtap="openHistory">全部记录<image src="/images/ui/chevron-down.svg" class="chevron" /></button></view>
+    <view wx:if="{{recent.length}}" class="recent-grid">
+      <button wx:for="{{recent}}" wx:key="id" class="recent-item" data-path="{{item.path}}" bindtap="previewRecent" aria-label="预览{{item.label}}">
+        <view class="recent-preview"><image src="{{item.path}}" mode="aspectFill" /><text class="format-tag">{{item.format}}</text></view>
+        <view class="recent-label">{{item.label}}</view>
+      </button>
+    </view>
+    <view wx:else class="empty-recent"><image src="/images/ui/clock.svg" /><text>暂无处理记录</text></view>
   </view>
 </view>

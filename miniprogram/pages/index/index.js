@@ -3,20 +3,23 @@ const { listHistory } = require('../../utils/history');
 Page({
   data: {
     tools: [
-      { id: 'crop', name: '自由裁剪', detail: '比例与构图', color: 'blue' },
-      { id: 'resize', name: '修改尺寸', detail: '精确到像素', color: 'violet' },
-      { id: 'watermark', name: '添加水印', detail: '文字与版权', color: 'amber' },
-      { id: 'grid', name: '九宫格', detail: '分格更出彩', color: 'rose' },
-      { id: 'collage', name: '图片拼接', detail: '多图放一起', color: 'cyan' },
-      { id: 'convert', name: '格式转换', detail: 'JPG / PNG', color: 'green' },
-      { id: 'pixelate', name: '像素化', detail: '细腻颗粒 / 大色块', color: 'blue' },
+      { id: 'compress', name: '图片压缩', color: 'green' },
+      { id: 'crop', name: '裁剪', color: 'blue' },
+      { id: 'resize', name: '修改尺寸', color: 'blue' },
+      { id: 'convert', name: '格式转换', color: 'green' },
+      { id: 'watermark', name: '加水印', color: 'amber' },
+      { id: 'collage', name: '拼图', color: 'rose' },
+      { id: 'grid', name: '九宫格', color: 'rose' },
+      { id: 'pixelate', name: '像素化', color: 'amber' },
     ],
     recent: [], historyCount: 0,
   },
+  onUnload() { this._gone = true; },
   onShow() {
     listHistory().then((entries) => {
+      if (this._gone) return;
       this.setData({ recent: entries.slice(0, 3), historyCount: entries.length });
-    }).catch(() => wx.showToast({ title: '读取历史失败，请稍后重试', icon: 'none' }));
+    }).catch(() => { if (!this._gone) wx.showToast({ title: '读取历史失败，请稍后重试', icon: 'none' }); });
   },
   openTool(event) {
     wx.navigateTo({ url: '/pages/editor/index?tool=' + event.currentTarget.dataset.tool });
