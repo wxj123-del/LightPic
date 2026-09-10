@@ -9,6 +9,7 @@ Page({
       { id: 'grid', name: '九宫格', detail: '分格更出彩', color: 'rose' },
       { id: 'collage', name: '图片拼接', detail: '多图放一起', color: 'cyan' },
       { id: 'convert', name: '格式转换', detail: 'JPG / PNG', color: 'green' },
+      { id: 'pixelate', name: '像素化', detail: '细腻颗粒 / 大色块', color: 'blue' },
     ],
     recent: [], historyCount: 0,
   },

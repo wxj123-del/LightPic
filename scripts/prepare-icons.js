@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const source = path.dirname(require.resolve('lucide-static/package.json'));
-const tools = { compress: 'minimize-2', crop: 'crop', resize: 'scaling', watermark: 'stamp', grid: 'grid-3x3', collage: 'panels-top-left', convert: 'file-image' };
+const tools = { compress: 'minimize-2', crop: 'crop', resize: 'scaling', watermark: 'stamp', grid: 'grid-3x3', collage: 'panels-top-left', convert: 'file-image', pixelate: 'blocks' };
 const ui = ['arrow-right', 'arrow-left', 'clock', 'image', 'plus', 'trash', 'download', 'chevron-left', 'chevron-down', 'x', 'rotate-cw', 'rotate-ccw', 'flip-horizontal', 'flip-vertical', 'sliders-horizontal', 'circle-alert', 'sparkles'];
 function writeIcon(group, name, icon, color) {
   const svg = fs.readFileSync(path.join(source, 'icons', `${icon}.svg`), 'utf8').replaceAll('currentColor', color);

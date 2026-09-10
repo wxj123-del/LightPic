@@ -1,6 +1,6 @@
-<scroll-view class="tool-tabs" scroll-x enhanced show-scrollbar="{{false}}">
+<scroll-view class="tool-tabs" scroll-x enhanced show-scrollbar="{{false}}" scroll-into-view="tool-{{tool}}" scroll-with-animation>
   <view class="tab-track">
-    <button wx:for="{{tools}}" wx:key="id" class="tool-tab {{tool === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="switchTool" disabled="{{busy}}">
+    <button wx:for="{{tools}}" wx:key="id" id="tool-{{item.id}}" class="tool-tab {{tool === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="switchTool" disabled="{{busy}}">
       <image src="/images/tools/{{item.id}}.svg" class="tab-icon" />{{item.name}}
     </button>
   </view>
@@ -15,11 +15,18 @@
   </view>
 
   <block wx:else>
-    <view class="section-heading"><text>原图<text class="count-label">{{images.length}} 张</text></text>
+    <view class="section-heading"><text>{{tool === 'pixelate' ? '像素预览' : '原图'}}<text class="count-label">{{images.length}} 张</text></text>
       <button class="text-button" bindtap="chooseImages" disabled="{{busy}}"><image src="/images/ui/plus.svg" />{{canBatch ? '添加图片' : '更换图片'}}</button>
     </view>
     <view class="stage">
-      <view wx:if="{{tool === 'collage' && images.length > 1}}" class="collage-preview" style="{{collageStyle}}">
+      <view wx:if="{{tool === 'pixelate'}}" class="pixel-preview">
+        <image class="pixel-original {{pixelPreviewReady && !pixelOriginal ? 'pixel-hidden' : ''}}" src="{{active.path}}" mode="aspectFit" style="{{frameStyle}}{{imageTransform}}" />
+        <image wx:if="{{pixelPreviewPath}}" class="pixel-image {{!pixelPreviewReady || pixelOriginal ? 'pixel-hidden' : ''}}" src="{{pixelPreviewPath}}" mode="aspectFit" style="{{pixelPreviewStyle || frameStyle}}" />
+        <view wx:if="{{pixelPreviewBusy}}" class="pixel-status">更新预览中</view>
+        <button wx:elif="{{pixelPreviewError}}" class="pixel-retry" bindtap="schedulePixelPreview">重试预览</button>
+        <button wx:elif="{{pixelPreviewReady}}" class="compare pixel-compare" bindtouchstart="pixelCompareStart" bindtouchend="pixelCompareEnd" bindtouchcancel="pixelCompareEnd">{{pixelOriginal ? '原图' : '按住对比'}}</button>
+      </view>
+      <view wx:elif="{{tool === 'collage' && images.length > 1}}" class="collage-preview" style="{{collageStyle}}">
         <view wx:for="{{collageCells}}" wx:key="id" class="collage-cell {{swapIndex === index ? 'swap-active' : ''}}" style="{{item.style}}" data-index="{{index}}" bindtap="selectImage" bindlongpress="startSwap">
           <image src="{{item.path}}" mode="aspectFill" /><text class="image-number">{{index + 1}}</text>
         </view>
@@ -61,6 +68,12 @@
 
     <view class="settings">
       <view class="section-heading"><text>处理参数</text><button aria-label="重置参数" class="icon-button" bindtap="resetOptions" disabled="{{busy}}"><image src="/images/ui/rotate-ccw.svg" /></button></view>
+
+      <block wx:if="{{tool === 'pixelate'}}">
+        <view class="field-line"><text>像素块大小</text><text class="value">{{options.pixelSize}} px</text></view>
+        <slider min="4" max="96" step="4" value="{{options.pixelSize}}" activeColor="#137d68" backgroundColor="#e5e9e7" block-size="22" data-key="pixelSize" bindchanging="changeOption" bindchange="changeOption" disabled="{{busy}}" />
+        <view class="segments"><button wx:for="{{pixelPresets}}" wx:key="value" class="{{options.pixelSize === item.value ? 'selected' : ''}}" data-key="pixelSize" data-value="{{item.value}}" bindtap="pickOption" disabled="{{busy}}">{{item.label}}</button></view>
+      </block>
 
       <block wx:if="{{tool === 'compress'}}">
         <view class="field-line"><text>压缩质量</text><text class="value">{{options.quality}}%</text></view>
@@ -122,3 +135,4 @@
   </block>
 </view>
 <canvas type="2d" id="renderCanvas" class="render-canvas" />
+<canvas type="2d" id="pixelCanvas" class="render-canvas" />

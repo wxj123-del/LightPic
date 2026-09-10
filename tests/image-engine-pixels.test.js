@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCanvas, Image, loadImage } = require('@napi-rs/canvas');
-const { processImages, getImageInfo } = require('../miniprogram/utils/image-engine');
+const { processImages, getImageInfo, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lightpic-pixels-'));
 let sequence = 0;
@@ -212,4 +212,144 @@ test('native JPEG compression meets the byte target measured from the encoded fi
   assert.ok(decoded.data.some((value, index) => index % 4 !== 3 && value !== 0));
   const metadata = await getImageInfo(result.path);
   assert.equal(metadata.size, result.size);
+});
+
+function assertPixelBlocks(image, pixelSize) {
+  const columns = Math.ceil(image.width / pixelSize);
+  const rows = Math.ceil(image.height / pixelSize);
+  const palette = new Set();
+  let covered = 0;
+  for (let row = 0; row < rows; row += 1) {
+    const top = Math.floor(row * image.height / rows);
+    const bottom = Math.floor((row + 1) * image.height / rows);
+    for (let column = 0; column < columns; column += 1) {
+      const left = Math.floor(column * image.width / columns);
+      const right = Math.floor((column + 1) * image.width / columns);
+      const color = rgba(image, left, top);
+      palette.add(color.join(','));
+      for (let y = top; y < bottom; y += 1) {
+        for (let x = left; x < right; x += 1) {
+          assert.deepEqual(rgba(image, x, y), color, `mixed color in block ${column},${row} at ${x},${y}`);
+          covered += 1;
+        }
+      }
+    }
+  }
+  assert.equal(covered, image.width * image.height);
+  return palette.size;
+}
+
+test('native PNG pixelation paints hard single-color blocks and covers non-divisible edges', { timeout: 60000 }, async () => {
+  const source = fixture('pixelate-gradient', 137, 91, (x, y) => [Math.floor(x * 255 / 136), Math.floor(y * 255 / 90), (x + y) % 256, 255]);
+  const { canvas } = nativePlatform();
+  const paletteSizes = [];
+  for (const pixelSize of [8, 24, 64, 256]) {
+    const [result] = await processImages(canvas, [source], { tool: 'pixelate', format: 'png', pixelSize });
+    const actual = await pixels(result.path);
+    assert.equal(actual.width, source.width);
+    assert.equal(actual.height, source.height);
+    paletteSizes.push(assertPixelBlocks(actual, pixelSize));
+    for (let index = 3; index < actual.data.length; index += 4) assert.equal(actual.data[index], 255);
+    assert.notDeepEqual(rgba(actual, 0, 0), [0, 0, 0, 255]);
+  }
+  for (let index = 1; index < paletteSizes.length; index += 1) assert.ok(paletteSizes[index] < paletteSizes[index - 1]);
+  assert.equal(paletteSizes[3], 1);
+});
+
+test('native pixelation retains transparent and partial alpha for PNG and composites JPEG', { timeout: 60000 }, async () => {
+  const source = fixture('pixelate-alpha', 96, 48, (x) => x < 32 ? [0, 0, 0, 0] : x < 64 ? [240, 30, 40, 128] : [30, 180, 60, 255]);
+  const { canvas } = nativePlatform();
+  const options = { tool: 'pixelate', pixelSize: 16, background: '#20b060', quality: 100 };
+  const [png] = await processImages(canvas, [source], { ...options, format: 'png' });
+  const [jpg] = await processImages(canvas, [source], { ...options, format: 'jpg' });
+  const pngPixels = await pixels(png.path);
+  const jpgPixels = await pixels(jpg.path);
+  assertPixelBlocks(pngPixels, 16);
+  assert.deepEqual(rgba(pngPixels, 4, 24), [0, 0, 0, 0]);
+  assert.ok(Math.abs(rgba(pngPixels, 48, 24)[3] - 128) <= 1);
+  assert.equal(rgba(pngPixels, 88, 24)[3], 255);
+  const background = rgba(jpgPixels, 4, 24);
+  [32, 176, 96, 255].forEach((value, index) => assert.ok(Math.abs(background[index] - value) <= 3));
+  const composite = rgba(jpgPixels, 48, 24);
+  [136, 103, 68, 255].forEach((value, index) => assert.ok(Math.abs(composite[index] - value) <= 4));
+});
+
+test('native pixelation keeps batch images distinct and applies rotation and flips', { timeout: 60000 }, async () => {
+  const source = fixture('pixelate-turns', 48, 32, (x, y) => [40 + Math.floor(x / 16) * 80, 40 + Math.floor(y / 16) * 160, 90, 255]);
+  const second = fixture('pixelate-second', 37, 19, () => [20, 170, 220, 255]);
+  const { canvas } = nativePlatform();
+  const [base] = await processImages(canvas, [source], { tool: 'pixelate', format: 'png', pixelSize: 16 });
+  const original = await pixels(base.path);
+  for (const rotation of [0, 90, 180, 270]) {
+    const [firstResult, secondResult] = await processImages(canvas, [source, second], { tool: 'pixelate', format: 'png', pixelSize: 16, rotation, flipX: true });
+    const actual = await pixels(firstResult.path);
+    const other = await pixels(secondResult.path);
+    assert.equal(actual.width, rotation % 180 ? 32 : 48);
+    assert.equal(actual.height, rotation % 180 ? 48 : 32);
+    assert.equal(other.width, rotation % 180 ? 19 : 37);
+    assert.equal(other.height, rotation % 180 ? 37 : 19);
+    assert.equal(firstResult.sourceId, source.id);
+    assert.equal(secondResult.sourceId, second.id);
+    assertPixelBlocks(actual, 16);
+    assertPixelBlocks(other, 16);
+    assert.deepEqual(rgba(other, other.width - 1, other.height - 1), [20, 170, 220, 255]);
+    for (let y = 0; y < source.height; y += 1) {
+      for (let x = 0; x < source.width; x += 1) {
+        const fx = source.width - 1 - x;
+        const position = rotation === 90 ? [source.height - 1 - y, fx]
+          : rotation === 180 ? [source.width - 1 - fx, source.height - 1 - y]
+            : rotation === 270 ? [y, source.width - 1 - fx] : [fx, y];
+        assert.deepEqual(rgba(actual, ...position), rgba(original, x, y));
+      }
+    }
+  }
+});
+
+test('native pixelated preview matches exported block colors and grid after scaling', { timeout: 60000 }, async () => {
+  const source = fixture('pixelate-preview', 973, 617, (x, y) => [Math.floor(x * 255 / 972), Math.floor(y * 255 / 616), 140, 255]);
+  const { canvas, exports } = nativePlatform();
+  const options = { tool: 'pixelate', format: 'png', pixelSize: 24, rotation: 90, flipY: true };
+  const [result] = await processImages(canvas, [source], options);
+  const output = await pixels(result.path);
+  const dimensions = await renderPixelatedPreview(canvas, source, options);
+  const preview = { ...dimensions, data: canvas.getContext('2d').getImageData(0, 0, dimensions.width, dimensions.height).data };
+  assert.equal(dimensions.height, 720);
+  assert.equal(dimensions.width, Math.floor(617 * 720 / 973));
+  assert.equal(exports.length, 1);
+  const columns = Math.ceil(output.width / options.pixelSize);
+  const rows = Math.ceil(output.height / options.pixelSize);
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const expected = rgba(output, Math.floor(column * output.width / columns), Math.floor(row * output.height / rows));
+      const left = Math.floor(column * preview.width / columns);
+      const right = Math.floor((column + 1) * preview.width / columns);
+      const top = Math.floor(row * preview.height / rows);
+      const bottom = Math.floor((row + 1) * preview.height / rows);
+      assert.deepEqual(rgba(preview, left, top), expected);
+      assert.deepEqual(rgba(preview, right - 1, bottom - 1), expected);
+    }
+  }
+});
+
+test('native pixel sampling stays identical across canvases with different readback histories', { timeout: 60000 }, async () => {
+  const source = fixture('pixelate-repeated-preview', 1200, 800, (x, y) => [(x * 37 + y * 19) % 256, (x * 7 + y * 31) % 256, (x * 23 + y * 11) % 256, 255]);
+  const { canvas } = nativePlatform();
+  const previewCanvas = createCanvas(1, 1);
+  previewCanvas.createImage = () => new Image();
+  for (const pixelSize of [24, 16, 16, 64]) {
+    const options = { tool: 'pixelate', format: 'png', pixelSize };
+    const dimensions = await renderPixelatedPreview(previewCanvas, source, options);
+    if (pixelSize === 24) continue;
+    const [result] = await processImages(canvas, [source], options);
+    const output = await pixels(result.path);
+    const preview = { ...dimensions, data: previewCanvas.getContext('2d').getImageData(0, 0, dimensions.width, dimensions.height).data };
+    const columns = Math.ceil(output.width / pixelSize);
+    const rows = Math.ceil(output.height / pixelSize);
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        assert.deepEqual(rgba(preview, Math.floor((column + 0.5) * preview.width / columns), Math.floor((row + 0.5) * preview.height / rows)),
+          rgba(output, Math.floor((column + 0.5) * output.width / columns), Math.floor((row + 0.5) * output.height / rows)));
+      }
+    }
+  }
 });

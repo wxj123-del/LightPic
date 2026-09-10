@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const geometry = require('../miniprogram/utils/geometry');
-const { DEFAULT_OPTIONS, getImageInfo, processImages } = require('../miniprogram/utils/image-engine');
+const { DEFAULT_OPTIONS, getImageInfo, processImages, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
 
 function fakePlatform(sizeFunction) {
   const operations = [];
@@ -12,6 +12,7 @@ function fakePlatform(sizeFunction) {
     clearRect() { operations.length = 0; },
     fillRect(...args) { operations.push({ type: 'background', color: this.fillStyle, args }); },
     drawImage(image, ...args) { operations.push({ type: 'image', path: image.src, args }); },
+    getImageData(x, y, width, height) { return { data: new Uint8ClampedArray(width * height * 4).fill(255) }; },
     save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
     fillText(text, ...args) { operations.push({ type: 'text', text, args }); },
     measureText(text) { return { width: text.length * 20 }; },
@@ -281,4 +282,134 @@ test('watermark tiling remains bounded for very small font sizes', async () => {
   await processImages(mock.canvas, [first], { tool: 'watermark', fontSize: 1, watermarkText: '.', watermarkPosition: 'tile' });
   const texts = mock.exports[0].operations.filter((op) => op.type === 'text');
   assert.ok(texts.length > 0 && texts.length <= 144);
+});
+
+test('pixelation validates size before allocation and keeps the device output limit', async () => {
+  const mock = fakePlatform();
+  assert.equal(DEFAULT_OPTIONS.pixelSize, 24);
+  for (const pixelSize of [NaN, Infinity, 0, 1, 2.5, 257]) {
+    await assert.rejects(processImages(mock.canvas, [first], { tool: 'pixelate', pixelSize }), /像素块大小/);
+  }
+  assert.equal(mock.canvas.width, 0);
+  const [result] = await processImages(mock.canvas, [{ ...first, width: 6000, height: 4000 }], { tool: 'pixelate', pixelSize: 256 });
+  assert.ok(result.width <= 4096 && result.height <= 4096);
+  assert.ok(result.width * result.height <= 12000000);
+  assert.match(result.warning, /安全范围/);
+});
+
+test('pixelated preview does not export files and shares canvas concurrency protection', async () => {
+  const mock = fakePlatform();
+  const running = renderPixelatedPreview(mock.canvas, second, { pixelSize: 24, rotation: 90 });
+  await assert.rejects(processImages(mock.canvas, [first], { tool: 'convert' }), (error) => error.code === 'BUSY');
+  await assert.rejects(renderPixelatedPreview(mock.canvas, first, {}), (error) => error.code === 'BUSY');
+  assert.deepEqual(await running, { width: 720, height: 480 });
+  assert.equal(mock.exports.length, 0);
+  assert.deepEqual(await renderPixelatedPreview(mock.canvas, second, {}, 360), { width: 240, height: 360 });
+  assert.equal((await processImages(mock.canvas, [first], { tool: 'convert' })).length, 1);
+});
+
+test('pixelation supports cancellation between batch images and preview image loading', async () => {
+  const mock = fakePlatform();
+  const signal = { aborted: false };
+  await assert.rejects(processImages(mock.canvas, [first, second], { tool: 'pixelate', signal }, () => { signal.aborted = true; }), (error) => {
+    assert.equal(error.code, 'CANCELLED');
+    assert.equal(error.partialResults.length, 1);
+    return true;
+  });
+  assert.equal(mock.exports.length, 1);
+  const controller = new AbortController();
+  const running = renderPixelatedPreview(mock.canvas, first, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(running, (error) => error.code === 'CANCELLED');
+  assert.deepEqual(await renderPixelatedPreview(mock.canvas, first, {}), { width: 720, height: 719 });
+});
+
+test('pixelated preview rejects invalid source data and releases failed canvas loads', async () => {
+  const mock = fakePlatform();
+  await assert.rejects(renderPixelatedPreview(mock.canvas, null, {}), /路径无效/);
+  await assert.rejects(renderPixelatedPreview(mock.canvas, { ...first, width: 10000, height: 10000 }, {}), /6400 万/);
+  await assert.rejects(renderPixelatedPreview(mock.canvas, first, {}, Infinity), /大于 0/);
+  await assert.rejects(renderPixelatedPreview(mock.canvas, { ...first, path: 'broken' }, {}), /无法解码/);
+  assert.equal((await renderPixelatedPreview(mock.canvas, first, {})).width, 720);
+  assert.equal(mock.exports.length, 0);
+});
+
+function sampleCounter(canvas) {
+  const context = canvas.getContext('2d');
+  let reads = 0;
+  context.getImageData = (x, y, width, height) => {
+    reads += 1;
+    return { data: new Uint8ClampedArray(width * height * 4).fill(255) };
+  };
+  return () => reads;
+}
+
+test('pixel sample reuse isolates each source and every color-changing option', async () => {
+  const mock = fakePlatform();
+  const reads = sampleCounter(mock.canvas);
+  const source = { ...first, id: 'cache-isolation', path: 'cache-isolation.png', width: 48, height: 32 };
+  const options = { tool: 'pixelate', format: 'png', pixelSize: 8 };
+  await renderPixelatedPreview(mock.canvas, source, options);
+  await processImages(mock.canvas, [source], options);
+  assert.equal(reads(), 1);
+  for (const change of [{ pixelSize: 16 }, { rotation: 90 }, { flipX: true }, { flipY: true }, { format: 'jpg' }, { background: '#123456' }]) {
+    const previous = reads();
+    await processImages(mock.canvas, [source], { ...options, ...change });
+    assert.equal(reads(), previous + 1);
+  }
+  for (const change of [{ path: 'cache-other.png' }, { id: 'cache-other' }, { width: 49 }, { height: 33 }, { size: source.size + 1 }]) {
+    const previous = reads();
+    await processImages(mock.canvas, [{ ...source, ...change }], options);
+    assert.equal(reads(), previous + 1);
+  }
+});
+
+test('pixel color cache evicts older entries after its entry limit', async () => {
+  const mock = fakePlatform();
+  const reads = sampleCounter(mock.canvas);
+  const sources = Array.from({ length: 20 }, (_, index) => ({ ...first, path: `cache-entry-${index}.png`, width: 32, height: 32 }));
+  const options = { tool: 'pixelate', format: 'png', pixelSize: 16 };
+  for (const source of sources) await processImages(mock.canvas, [source], options);
+  assert.equal(reads(), 20);
+  await processImages(mock.canvas, [sources[19]], options);
+  assert.equal(reads(), 20);
+  await processImages(mock.canvas, [sources[0]], options);
+  assert.equal(reads(), 21);
+});
+
+test('pixel sample byte limit evicts old grids while preserving the latest preview through a batch', { timeout: 60000 }, async () => {
+  const mock = fakePlatform();
+  const context = mock.canvas.getContext('2d');
+  context.fillRect = () => {};
+  const reads = sampleCounter(mock.canvas);
+  const sources = Array.from({ length: 9 }, (_, index) => ({ ...first, path: `cache-byte-${index}.png`, width: 2048, height: 1024 }));
+  const options = { tool: 'pixelate', format: 'png', pixelSize: 2 };
+  await renderPixelatedPreview(mock.canvas, sources[8], options);
+  assert.equal(reads(), 1);
+  await processImages(mock.canvas, sources, options);
+  assert.equal(reads(), 9, 'batch must reuse its ninth image from the latest preview');
+  await processImages(mock.canvas, [sources[8]], options);
+  assert.equal(reads(), 9, 'latest preview must remain pinned');
+  await processImages(mock.canvas, [sources[0]], options);
+  assert.equal(reads(), 10, 'nine 2 MB grids must not all fit the 16 MB cache');
+});
+
+test('failed or cancelled pixel sampling cannot poison the cached color grid', async () => {
+  const mock = fakePlatform();
+  const context = mock.canvas.getContext('2d');
+  const source = { ...first, path: 'cache-failed.png', width: 32, height: 32 };
+  const options = { tool: 'pixelate', format: 'png', pixelSize: 8 };
+  context.getImageData = () => { throw new Error('readback failed'); };
+  await assert.rejects(renderPixelatedPreview(mock.canvas, source, options), /readback failed/);
+  const signal = { aborted: false };
+  context.getImageData = () => {
+    signal.aborted = true;
+    return { data: new Uint8ClampedArray(64).fill(255) };
+  };
+  await assert.rejects(renderPixelatedPreview(mock.canvas, source, { ...options, signal }), (error) => error.code === 'CANCELLED');
+  const reads = sampleCounter(mock.canvas);
+  await processImages(mock.canvas, [source], options);
+  assert.equal(reads(), 1);
+  await renderPixelatedPreview(mock.canvas, source, options);
+  assert.equal(reads(), 1);
 });

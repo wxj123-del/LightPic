@@ -9,7 +9,7 @@
     <view class="compress-visual"><image src="/images/tools/compress.svg" mode="aspectFit" /></view>
   </button>
   <view class="tool-grid">
-    <button wx:for="{{tools}}" wx:key="id" class="tool" data-tool="{{item.id}}" bindtap="openTool" aria-label="{{item.name}}">
+    <button wx:for="{{tools}}" wx:key="id" class="tool {{item.id === 'pixelate' ? 'wide-tool' : ''}}" data-tool="{{item.id}}" bindtap="openTool" aria-label="{{item.name}}">
       <view class="tool-icon {{item.color}}"><image src="/images/tools/{{item.id}}.svg" /></view><view class="tool-name">{{item.name}}</view><view class="tool-detail">{{item.detail}}</view>
     </button>
   </view>

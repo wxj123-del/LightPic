@@ -5,12 +5,14 @@ const vm = require('node:vm');
 const engine = require('../miniprogram/utils/image-engine');
 const geometry = require('../miniprogram/utils/geometry');
 
-function pageWith(overrides = {}) {
+function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   let definition;
   const calls = [];
   const platform = {
     setNavigationBarTitle() {}, nextTick() {}, pageScrollTo() {}, showToast() {},
     getWindowInfo: () => ({ windowWidth: 375 }),
+    showModal: (options) => options.success({ confirm: true }),
+    canvasToTempFilePath: (options) => options.success({ tempFilePath: '/preview.png' }),
     env: { USER_DATA_PATH: '/userdata' },
     getFileSystemManager: () => ({
       copyFile: ({ success }) => success(),
@@ -20,7 +22,7 @@ function pageWith(overrides = {}) {
   const history = { addHistory: async (results) => { calls.push(results); return results; } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
     require: (name) => name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('history') ? history : geometry,
-    wx: platform, Page: (value) => { definition = value; },
+    wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
   page.setData = function(values) {
@@ -33,7 +35,7 @@ function pageWith(overrides = {}) {
   page.data.active = { id: 'a', path: '/source.png', width: 1200, height: 800, size: 10000 };
   page.data.images = [page.data.active]; page._canvasReady = Promise.resolve({});
   page._frame = { width: 300, height: 200, scale: 0.25 };
-  return { page, calls };
+  return { page, calls, platform };
 }
 
 test('crop preset and drag preserve ratio and clamp within source edges', () => {
@@ -117,4 +119,106 @@ test('history sources get independent working copies that survive history evicti
   page.onUnload();
   assert.equal(calls[0].deleted, path);
   assert.equal(page._workingCopies.length, 0);
+});
+
+test('pixelate selects lossless output and changing block size invalidates old exports', () => {
+  const { page } = pageWith();
+  page.data.options.targetKB = 200;
+  page.setTool('pixelate');
+  assert.equal(page.data.options.format, 'png');
+  assert.equal(page.data.options.targetKB, 0);
+  assert.equal(page.data.canBatch, true);
+  page.data.results = [{ path: '/previous.png' }];
+  page.changeOption({ currentTarget: { dataset: { key: 'pixelSize' } }, detail: { value: '48' } });
+  assert.equal(page.data.options.pixelSize, 48);
+  assert.equal(page.data.results.length, 0);
+  assert.equal(page.data.pixelPreviewBusy, true);
+  page.onUnload();
+});
+
+test('a superseded pixel preview cannot overwrite the latest state', async () => {
+  let finish;
+  const { page } = pageWith({ renderPixelatedPreview: () => new Promise((resolve) => { finish = resolve; }) });
+  page.data.tool = 'pixelate'; page._pixelVersion = 1;
+  page.createSelectorQuery = () => {
+    const query = { select: () => query, fields: () => query, exec: (cb) => cb([{ node: {} }]) };
+    return query;
+  };
+  const rendering = page.renderPixelPreview();
+  await new Promise((resolve) => setImmediate(resolve));
+  page.cancelPixelPreview(); page.data.tool = 'crop';
+  finish({ width: 720, height: 480 });
+  await rendering;
+  assert.equal(page.data.pixelPreviewReady, false);
+  assert.equal(page._pixelRendering, false);
+});
+
+test('pixel preview creates a display image without adding output history', async () => {
+  const { page, calls } = pageWith({ renderPixelatedPreview: async () => ({ width: 720, height: 480 }) });
+  page.data.tool = 'pixelate'; page._pixelVersion = 1;
+  page.createSelectorQuery = () => {
+    const query = { select: () => query, fields: () => query, exec: (cb) => cb([{ node: {} }]) };
+    return query;
+  };
+  await page.renderPixelPreview();
+  assert.equal(page.data.pixelPreviewReady, true);
+  assert.equal(page.data.pixelPreviewBusy, false);
+  assert.equal(page.data.pixelPreviewStyle, 'width:300px;height:200px;');
+  assert.equal(page.data.pixelPreviewPath, '/preview.png');
+  assert.equal(calls.length, 0);
+  page.onUnload();
+  assert.equal(calls[0].deleted, '/preview.png');
+});
+
+test('pixel image switches hide stale previews and recalculate rotated comparison', () => {
+  const { page } = pageWith();
+  page.data.tool = 'pixelate'; page.data.options.rotation = 90;
+  page.data.images.push({ id: 'b', path: '/square.png', width: 800, height: 800 });
+  page.data.pixelPreviewReady = true;
+  page.updateImageTransform();
+  assert.match(page.data.imageTransform, /0\.666/);
+  page.selectImage({ currentTarget: { dataset: { index: 1 } } });
+  assert.equal(page.data.pixelPreviewReady, false);
+  assert.equal(page.data.imageTransform, 'transform:rotate(90deg) scale(1,1);');
+  page.onUnload();
+});
+
+test('resetting pixelation restores default block size and lossless transparency', async () => {
+  const { page } = pageWith();
+  page.data.tool = 'pixelate'; page.data.options.format = 'jpg'; page.data.options.pixelSize = 64;
+  await page.resetOptions();
+  assert.equal(page.data.options.format, 'png');
+  assert.equal(page.data.options.pixelSize, 24);
+  page.onUnload();
+});
+
+test('timed-out previews keep native canvas locked and remove late output', async () => {
+  let expire;
+  let exportOptions;
+  const { page, platform, calls } = pageWith({}, {
+    setTimeout(callback) { expire = callback; return 1; }, clearTimeout() {},
+  });
+  page.data.tool = 'pixelate';
+  platform.canvasToTempFilePath = (options) => { exportOptions = options; };
+  const pending = page.exportPixelPreview({}, { width: 720, height: 480 });
+  const rejection = assert.rejects(pending, /预览超时/);
+  expire();
+  await rejection;
+  assert.equal(page._pixelExportPending, true);
+  await page.renderPixelPreview();
+  assert.equal(page.data.pixelPreviewBusy, false);
+  assert.match(page.data.pixelPreviewError, /仍在完成/);
+  exportOptions.success({ tempFilePath: '/late-preview.png' });
+  assert.equal(page._pixelExportPending, false);
+  assert.equal(calls[0].deleted, '/late-preview.png');
+  assert.equal(page.data.pixelPreviewReady, false);
+});
+
+test('synchronous native preview failures release the lock and allow another export', async () => {
+  const { page, platform } = pageWith();
+  platform.canvasToTempFilePath = () => { throw new Error('native unavailable'); };
+  await assert.rejects(page.exportPixelPreview({}, { width: 720, height: 480 }), /native unavailable/);
+  assert.equal(page._pixelExportPending, false);
+  platform.canvasToTempFilePath = (options) => options.success({ tempFilePath: '/retry.png' });
+  assert.equal((await page.exportPixelPreview({}, { width: 720, height: 480 })).tempFilePath, '/retry.png');
 });

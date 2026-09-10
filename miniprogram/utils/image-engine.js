@@ -4,6 +4,7 @@ const DEFAULT_OPTIONS = {
   tool: 'compress', format: 'jpg', quality: 80, targetKB: 0,
   width: 1080, height: 1080, keepRatio: true, crop: null,
   rotation: 0, flipX: false, flipY: false,
+  pixelSize: 24,
   gridRows: 3, gridCols: 3,
   watermarkText: 'LightPic', fontSize: 32, color: '#ffffff', opacity: 50,
   angle: -30, watermarkPosition: 'bottomRight',
@@ -11,7 +12,12 @@ const DEFAULT_OPTIONS = {
 };
 
 const activeCanvases = new WeakSet();
-const TOOL_NAMES = { compress: '压缩', crop: '裁剪', resize: '尺寸调整', watermark: '水印', grid: '切图', collage: '拼图', convert: '格式转换' };
+const pixelSampleCache = new Map();
+const PIXEL_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PIXEL_CACHE_MAX_ENTRIES = 18;
+let pixelSampleBytes = 0;
+let latestPreviewKey = null;
+const TOOL_NAMES = { compress: '压缩', crop: '裁剪', resize: '尺寸调整', watermark: '水印', grid: '切图', collage: '拼图', convert: '格式转换', pixelate: '像素化' };
 const LIMIT_WARNING = '输出已缩放至设备安全范围（最长边 4096 像素、最多 1200 万像素）';
 
 function createError(message, code) {
@@ -135,6 +141,61 @@ function drawTransformed(context, image, source, dimensions, options) {
   context.scale(options.flipX ? -1 : 1, options.flipY ? -1 : 1);
   context.drawImage(image, source.x, source.y, source.width, source.height, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
   context.restore();
+}
+
+function rememberPixelSamples(key, colors, preview) {
+  if (preview) latestPreviewKey = key;
+  if (pixelSampleCache.has(key)) {
+    pixelSampleCache.delete(key);
+    pixelSampleCache.set(key, colors);
+    return;
+  }
+  if (colors.byteLength > PIXEL_CACHE_MAX_BYTES) return;
+  for (const [oldKey, oldColors] of pixelSampleCache) {
+    if (pixelSampleBytes + colors.byteLength <= PIXEL_CACHE_MAX_BYTES && pixelSampleCache.size < PIXEL_CACHE_MAX_ENTRIES) break;
+    if (oldKey === latestPreviewKey) continue;
+    pixelSampleCache.delete(oldKey);
+    pixelSampleBytes -= oldColors.byteLength;
+  }
+  if (pixelSampleBytes + colors.byteLength > PIXEL_CACHE_MAX_BYTES) return;
+  pixelSampleCache.set(key, colors);
+  pixelSampleBytes += colors.byteLength;
+}
+
+function drawPixelated(canvas, image, source, dimensions, options, sampling) {
+  const reference = sampling.outputSize || dimensions;
+  const identity = sampling.source;
+  const columns = Math.max(1, Math.ceil(reference.width / options.pixelSize));
+  const rows = Math.max(1, Math.ceil(reference.height / options.pixelSize));
+  const key = JSON.stringify([identity.path, identity.id, identity.width, identity.height, identity.size,
+    source.x, source.y, source.width, source.height, columns, rows,
+    options.rotation, !!options.flipX, !!options.flipY, options.format, options.background]);
+  // Share only the small color grid: native GPU/CPU resampling can differ after repeated readbacks.
+  let colors = pixelSampleCache.get(key);
+  if (!colors) {
+    const sample = setupCanvas(canvas, { width: columns, height: rows }, options);
+    drawTransformed(sample, image, source, { width: columns, height: rows }, options);
+    // Retain the sampled colors before resizing clears this canvas's backing store.
+    colors = sample.getImageData(0, 0, columns, rows).data;
+  }
+  checkCancelled(options.signal);
+  const context = setupCanvas(canvas, dimensions, options);
+  context.imageSmoothingEnabled = false;
+  for (let row = 0; row < rows; row += 1) {
+    checkCancelled(options.signal);
+    const top = Math.floor(row * dimensions.height / rows);
+    const bottom = Math.floor((row + 1) * dimensions.height / rows);
+    if (top === bottom) continue;
+    for (let column = 0; column < columns; column += 1) {
+      const left = Math.floor(column * dimensions.width / columns);
+      const right = Math.floor((column + 1) * dimensions.width / columns);
+      const offset = (row * columns + column) * 4;
+      if (left === right || colors[offset + 3] === 0) continue;
+      context.fillStyle = `rgba(${colors[offset]},${colors[offset + 1]},${colors[offset + 2]},${colors[offset + 3] / 255})`;
+      context.fillRect(left, top, right - left, bottom - top);
+    }
+  }
+  rememberPixelSamples(key, colors, sampling.preview);
 }
 
 function drawWatermark(context, dimensions, options) {
@@ -276,7 +337,42 @@ function optionsWithDefaults(options) {
   if (!/^#[0-9a-f]{6}$/i.test(value.background)) throw createError('背景颜色格式无效');
   if (value.tool === 'watermark' && !/^#[0-9a-f]{6}$/i.test(value.color)) throw createError('水印颜色格式无效');
   if (value.tool === 'collage' && !['grid', 'horizontal', 'vertical'].includes(value.collageLayout)) throw createError('拼图布局无效');
+  if (value.tool === 'pixelate') {
+    value.pixelSize = Number(value.pixelSize);
+    if (!Number.isInteger(value.pixelSize) || value.pixelSize < 2 || value.pixelSize > 256) throw createError('像素块大小必须是 2 至 256 的整数');
+  }
   return value;
+}
+
+function validateCanvas(canvas) {
+  if (!canvas || typeof canvas.createImage !== 'function' || typeof canvas.getContext !== 'function') throw createError('画布尚未就绪，请稍后再试');
+  if (activeCanvases.has(canvas)) throw createError('正在处理图片，请等待完成', 'BUSY');
+}
+
+function validateSource(source) {
+  if (!source || !source.path || typeof source.path !== 'string') throw createError('图片路径无效');
+  geometry.positiveNumber(source.width, '图片宽度');
+  geometry.positiveNumber(source.height, '图片高度');
+  if (source.width * source.height > 64000000) throw createError('原图超过 6400 万像素，请先降低分辨率以避免设备内存不足');
+}
+
+async function renderPixelatedPreview(canvas, source, inputOptions, maxEdge = 720) {
+  validateCanvas(canvas);
+  validateSource(source);
+  const options = optionsWithDefaults(Object.assign({}, inputOptions, { tool: 'pixelate' }));
+  const edge = Math.min(720, geometry.positiveNumber(maxEdge, '预览尺寸'));
+  checkCancelled(options.signal);
+  const crop = geometry.clampCrop(null, source.width, source.height);
+  const output = outputDimensions(crop, options);
+  const dimensions = geometry.fitDimensions(output.width, output.height, { maxEdge: edge });
+  activeCanvases.add(canvas);
+  try {
+    const image = await loadImage(canvas, source.path, options.signal);
+    drawPixelated(canvas, image, crop, dimensions, options, { outputSize: output, source, preview: true });
+    return { width: dimensions.width, height: dimensions.height };
+  } finally {
+    activeCanvases.delete(canvas);
+  }
 }
 
 function attachInfo(result, image, label, limited) {
@@ -288,19 +384,13 @@ function attachInfo(result, image, label, limited) {
 }
 
 async function processImages(canvas, images, inputOptions, onProgress) {
-  if (!canvas || typeof canvas.createImage !== 'function' || typeof canvas.getContext !== 'function') throw createError('画布尚未就绪，请稍后再试');
-  if (activeCanvases.has(canvas)) throw createError('正在处理图片，请等待完成', 'BUSY');
+  validateCanvas(canvas);
   const options = optionsWithDefaults(inputOptions);
   if (!Array.isArray(images) || !images.length) throw createError('请先选择图片');
   if (images.length > 9) throw createError('一次最多处理 9 张图片');
   checkCancelled(options.signal);
   const sources = ['crop', 'grid'].includes(options.tool) ? images.slice(0, 1) : images;
-  sources.forEach((source) => {
-    if (!source.path || typeof source.path !== 'string') throw createError('图片路径无效');
-    geometry.positiveNumber(source.width, '图片宽度');
-    geometry.positiveNumber(source.height, '图片高度');
-    if (source.width * source.height > 64000000) throw createError('原图超过 6400 万像素，请先降低分辨率以避免设备内存不足');
-  });
+  sources.forEach(validateSource);
   activeCanvases.add(canvas);
   const results = [];
   const progress = (completed, total, label) => {
@@ -336,6 +426,10 @@ async function processImages(canvas, images, inputOptions, onProgress) {
         const crop = rects[part];
         const dimensions = outputDimensions(crop, options);
         const draw = (size) => {
+          if (options.tool === 'pixelate') {
+            drawPixelated(canvas, image, crop, size, options, { source });
+            return;
+          }
           const context = setupCanvas(canvas, size, options);
           drawTransformed(context, image, crop, size, options);
           if (options.tool === 'watermark') drawWatermark(context, size, options);
@@ -361,4 +455,4 @@ async function processImages(canvas, images, inputOptions, onProgress) {
   }
 }
 
-module.exports = { DEFAULT_OPTIONS, getImageInfo, processImages };
+module.exports = { DEFAULT_OPTIONS, getImageInfo, processImages, renderPixelatedPreview };

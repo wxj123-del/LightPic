@@ -4,6 +4,7 @@ const MAX_BYTES = 60 * 1024 * 1024;
 const TOOL_NAMES = {
   compress: '图片压缩', crop: '自由裁剪', resize: '修改尺寸',
   watermark: '添加水印', grid: '九宫格', collage: '图片拼接', convert: '格式转换',
+  pixelate: '像素化',
 };
 
 let pending = Promise.resolve();

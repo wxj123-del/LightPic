@@ -7,6 +7,7 @@ const TOOLS = [
   { id: 'resize', name: '尺寸' }, { id: 'watermark', name: '水印' },
   { id: 'grid', name: '切图' }, { id: 'collage', name: '拼图' },
   { id: 'convert', name: '格式' },
+  { id: 'pixelate', name: '像素化' },
 ];
 const RATIOS = [
   { label: '自由', value: 0 }, { label: '1:1', value: 1 },
@@ -36,6 +37,8 @@ Page({
     results: [], busy: false, saving: false, progress: 0, progressLabel: '',
     error: '', resultSummary: '', showOriginal: false, canBatch: true, swapIndex: -1,
     collageStyle: '', collageCells: [], importing: false,
+    pixelPresets: [{ value: 8, label: '细腻' }, { value: 24, label: '标准' }, { value: 48, label: '粗颗粒' }, { value: 80, label: '大色块' }],
+    pixelPreviewReady: false, pixelPreviewBusy: false, pixelPreviewError: '', pixelPreviewStyle: '', pixelPreviewPath: '', pixelOriginal: false,
   },
 
   onLoad(query) {
@@ -52,22 +55,28 @@ Page({
       });
     });
     this._canvasReady.catch(() => {});
+    this.schedulePixelPreview();
   },
   onUnload() {
     this._gone = true;
     if (this._signal) this._signal.aborted = true;
-    if (!this.data.busy) this.cleanupWorkingCopies();
+    this.cancelPixelPreview();
+    this.removePixelPreview(this._pixelPreviewPath);
+    if (!this.data.busy && !this._pixelRendering) this.cleanupWorkingCopies();
   },
   onResize() { this.measureFrame(); },
   setTool(tool) {
+    this.cancelPixelPreview();
     const options = Object.assign({}, this.data.options, { tool, rotation: 0, flipX: false, flipY: false });
+    if (tool === 'pixelate' && this.data.tool !== 'pixelate') Object.assign(options, { format: 'png', targetKB: 0 });
     if (tool === 'collage') Object.assign(options, { width: 1800, height: 1800 });
     else if (this.data.active) Object.assign(options, { width: this.data.active.width, height: this.data.active.height });
-    this.setData({ tool, options, results: [], error: '', imageTransform: '', ratioIndex: 0,
+    this.setData({ tool, options, results: [], error: '', imageTransform: '', ratioIndex: 0, pixelPreviewReady: false, pixelOriginal: false,
       canBatch: !['crop', 'grid'].includes(tool), swapIndex: -1 });
     wx.setNavigationBarTitle({ title: `${TOOLS.find((t) => t.id === tool).name} · LightPic` });
     this.measureFrame(true);
     this.updateCollage();
+    this.schedulePixelPreview();
   },
   switchTool(e) { if (!this.data.busy) this.setTool(e.currentTarget.dataset.id); },
   async chooseImages() {
@@ -95,9 +104,10 @@ Page({
       const active = images[0];
       const options = Object.assign({}, this.data.options, { crop: null, rotation: 0, flipX: false, flipY: false });
       if (this.data.tool !== 'collage') Object.assign(options, { width: active.width, height: active.height });
-      this.setData({ images, active, activeIndex: 0, options, results: [], imageTransform: '', swapIndex: -1 });
+      this.setData({ images, active, activeIndex: 0, options, results: [], imageTransform: '', swapIndex: -1, pixelPreviewReady: false });
       this.measureFrame(true);
       this.updateCollage();
+      this.schedulePixelPreview();
     } catch (err) { this.showError(err, '图片读取失败，请选择 JPG 或 PNG 图片'); }
     finally {
       if (!this._gone) this.setData({ importing: false });
@@ -128,7 +138,10 @@ Page({
       this.setData({ images, swapIndex: -1, active: images[index], activeIndex: index, results: [] });
       this.updateCollage();
     } else this.setData({ activeIndex: index, active: this.data.images[index], results: [] });
+    this.setData({ pixelPreviewReady: false });
+    this.updateImageTransform();
     this.measureFrame(true);
+    this.schedulePixelPreview();
   },
   startSwap(e) {
     if (this.data.tool === 'collage' && !this.data.busy) this.setData({ swapIndex: Number(e.currentTarget.dataset.index) });
@@ -145,27 +158,33 @@ Page({
   removeImage() {
     if (this.data.busy) return;
     const images = this.data.images.filter((_, i) => i !== this.data.activeIndex);
-    this.setData({ images, activeIndex: 0, active: images[0] || null, results: [], swapIndex: -1 });
+    this.setData({ images, activeIndex: 0, active: images[0] || null, results: [], swapIndex: -1, pixelPreviewReady: false });
+    this.updateImageTransform();
     this.measureFrame(true);
     this.updateCollage();
+    this.schedulePixelPreview();
   },
   updateOption(key, value) {
     if (key === 'format' && value === 'png') this.setData({ targetIndex: 0, 'options.targetKB': 0 });
     this.setData({ [`options.${key}`]: value, results: [], error: '' });
     if (key === 'rotation' || key === 'flipX' || key === 'flipY') {
-      const o = this.data.options;
-      const a = this.data.active;
-      const fit = a && o.rotation % 180 ? Math.min(a.width / a.height, a.height / a.width) : 1;
-      this.setData({ imageTransform: `transform:rotate(${o.rotation}deg) scale(${(o.flipX ? -1 : 1) * fit},${(o.flipY ? -1 : 1) * fit});` });
+      this.updateImageTransform();
     }
     if (this.data.tool === 'watermark') this.updateWatermark();
     if (this.data.tool === 'collage') this.updateCollage();
+    if (this.data.tool === 'pixelate') this.schedulePixelPreview();
+  },
+  updateImageTransform() {
+    const o = this.data.options;
+    const a = this.data.active;
+    const fit = a && o.rotation % 180 ? Math.min(a.width / a.height, a.height / a.width) : 1;
+    this.setData({ imageTransform: `transform:rotate(${o.rotation}deg) scale(${(o.flipX ? -1 : 1) * fit},${(o.flipY ? -1 : 1) * fit});` });
   },
   changeOption(e) {
     if (this.data.busy) return;
     const key = e.currentTarget.dataset.key;
     let value = e.detail.value;
-    if (['quality', 'targetKB', 'width', 'height', 'fontSize', 'opacity', 'angle', 'gap', 'columns'].includes(key)) value = Number(value);
+    if (['quality', 'targetKB', 'width', 'height', 'fontSize', 'opacity', 'angle', 'gap', 'columns', 'pixelSize'].includes(key)) value = Number(value);
     if (['width', 'height'].includes(key)) {
       if (!Number.isFinite(value) || value < 1) return;
       value = Math.min(4096, Math.round(value));
@@ -226,6 +245,7 @@ Page({
         else this.syncCrop();
         this.updateWatermark();
         this.updateCollage();
+        this.updatePixelPreviewSize();
       }).exec();
     });
   },
@@ -292,11 +312,98 @@ Page({
     this.setData({ collageStyle: `background:${o.background};width:${plan.width * scale}px;height:${plan.height * scale}px;`,
       collageCells: this.data.images.map((img, i) => Object.assign({}, img, { style: `left:${plan.cells[i].x * scale}px;top:${plan.cells[i].y * scale}px;width:${plan.cells[i].width * scale}px;height:${plan.cells[i].height * scale}px;` })) });
   },
+  cancelPixelPreview() {
+    clearTimeout(this._pixelTimer);
+    this._pixelVersion = (this._pixelVersion || 0) + 1;
+    if (this._pixelSignal) this._pixelSignal.aborted = true;
+  },
+  schedulePixelPreview() {
+    this.cancelPixelPreview();
+    if (this._gone || this.data.tool !== 'pixelate' || !this.data.active) return;
+    this.setData({ pixelPreviewBusy: true, pixelPreviewError: '', pixelOriginal: false });
+    this._pixelTimer = setTimeout(() => this.renderPixelPreview(), 100);
+  },
+  async renderPixelPreview() {
+    if (this._pixelRendering || this._gone || this.data.tool !== 'pixelate' || !this.data.active) return;
+    if (this._pixelExportPending) {
+      this.setData({ pixelPreviewBusy: false, pixelPreviewError: '上次预览仍在完成，请稍后重试或直接生成图片' });
+      return;
+    }
+    this._pixelRendering = true;
+    const version = this._pixelVersion;
+    const signal = { aborted: false };
+    this._pixelSignal = signal;
+    try {
+      const canvas = await new Promise((resolve, reject) => {
+        this.createSelectorQuery().select('#pixelCanvas').fields({ node: true }).exec((nodes) => {
+          if (nodes[0] && nodes[0].node) resolve(nodes[0].node);
+          else reject(new Error('像素预览尚未就绪，请重试'));
+        });
+      });
+      const options = Object.assign({}, this.data.options, { signal });
+      const dimensions = await engine.renderPixelatedPreview(canvas, this.data.active, options, 720);
+      if (signal.aborted || this._gone || version !== this._pixelVersion) return;
+      const preview = await this.exportPixelPreview(canvas, dimensions);
+      if (!this._gone && version === this._pixelVersion && this.data.tool === 'pixelate') {
+        this._pixelDimensions = dimensions;
+        this.updatePixelPreviewSize();
+        const previousPath = this._pixelPreviewPath;
+        this._pixelPreviewPath = preview.tempFilePath;
+        this.setData({ pixelPreviewPath: preview.tempFilePath, pixelPreviewReady: true, pixelPreviewBusy: false });
+        this.removePixelPreview(previousPath);
+      } else this.removePixelPreview(preview.tempFilePath);
+    } catch (err) {
+      if (!this._gone && version === this._pixelVersion && !signal.aborted) {
+        this.setData({ pixelPreviewReady: false, pixelPreviewBusy: false, pixelPreviewError: err.message || '预览失败，可重试或直接生成图片' });
+      }
+    } finally {
+      this._pixelRendering = false;
+      if (this._gone) { if (!this.data.busy) this.cleanupWorkingCopies(); }
+      else if (version !== this._pixelVersion && this.data.tool === 'pixelate' && this.data.active) this.schedulePixelPreview();
+    }
+  },
+  exportPixelPreview(canvas, dimensions) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      // A timeout cannot cancel the native export; keep its canvas locked until its callback.
+      this._pixelExportPending = true;
+      const timer = setTimeout(() => { settled = true; reject(new Error('预览超时，请重试')); }, 15000);
+      const fail = (error) => {
+        this._pixelExportPending = false;
+        if (!settled) { settled = true; clearTimeout(timer); reject(error); }
+      };
+      try {
+        wx.canvasToTempFilePath({
+          canvas, fileType: 'png', width: dimensions.width, height: dimensions.height,
+          destWidth: dimensions.width, destHeight: dimensions.height,
+          success: (result) => {
+            this._pixelExportPending = false;
+            if (settled) { this.removePixelPreview(result.tempFilePath); return; }
+            settled = true; clearTimeout(timer); resolve(result);
+          },
+          fail,
+        });
+      } catch (error) { fail(error); }
+    });
+  },
+  removePixelPreview(path) {
+    if (path) wx.getFileSystemManager().unlink({ filePath: path, fail() {} });
+  },
+  updatePixelPreviewSize() {
+    if (!this._pixelDimensions || !this._frame) return;
+    const d = this._pixelDimensions;
+    const scale = Math.min(this._frame.width / d.width, this._frame.height / d.height);
+    this.setData({ pixelPreviewStyle: `width:${d.width * scale}px;height:${d.height * scale}px;` });
+  },
+  pixelCompareStart() { this.setData({ pixelOriginal: true }); },
+  pixelCompareEnd() { this.setData({ pixelOriginal: false }); },
   async resetOptions() {
     if (this.data.busy) return;
     const answer = await wxCall('showModal', { title: '重置处理参数？', content: '已选择的图片会保留。', confirmText: '重置' });
     if (!answer.confirm) return;
-    this.setData({ options: cloneDefaults(), targetIndex: 0, sizePresetIndex: 0 });
+    const options = cloneDefaults();
+    if (this.data.tool === 'pixelate') options.format = 'png';
+    this.setData({ options, targetIndex: 0, sizePresetIndex: 0 });
     this.setTool(this.data.tool);
   },
   async process() {
