@@ -1,0 +1,124 @@
+<scroll-view class="tool-tabs" scroll-x enhanced show-scrollbar="{{false}}">
+  <view class="tab-track">
+    <button wx:for="{{tools}}" wx:key="id" class="tool-tab {{tool === item.id ? 'selected' : ''}}" data-id="{{item.id}}" bindtap="switchTool" disabled="{{busy}}">
+      <image src="/images/tools/{{item.id}}.svg" class="tab-icon" />{{item.name}}
+    </button>
+  </view>
+</scroll-view>
+
+<view class="editor-body">
+  <view wx:if="{{!active}}" class="empty-state">
+    <image class="empty-photo" src="/images/sample.jpg" mode="aspectFill" />
+    <view class="empty-title">从一张好照片开始</view>
+    <button class="primary choose-primary" bindtap="chooseImages" loading="{{importing}}" disabled="{{importing}}"><image src="/images/ui/plus-white.svg" />选择图片</button>
+    <button class="demo-button" bindtap="useDemo">使用示例图片<image src="/images/ui/arrow-right.svg" /></button>
+  </view>
+
+  <block wx:else>
+    <view class="section-heading"><text>原图<text class="count-label">{{images.length}} 张</text></text>
+      <button class="text-button" bindtap="chooseImages" disabled="{{busy}}"><image src="/images/ui/plus.svg" />{{canBatch ? '添加图片' : '更换图片'}}</button>
+    </view>
+    <view class="stage">
+      <view wx:if="{{tool === 'collage' && images.length > 1}}" class="collage-preview" style="{{collageStyle}}">
+        <view wx:for="{{collageCells}}" wx:key="id" class="collage-cell {{swapIndex === index ? 'swap-active' : ''}}" style="{{item.style}}" data-index="{{index}}" bindtap="selectImage" bindlongpress="startSwap">
+          <image src="{{item.path}}" mode="aspectFill" /><text class="image-number">{{index + 1}}</text>
+        </view>
+      </view>
+      <view wx:else class="image-frame" style="{{frameStyle}}">
+        <image class="source-photo" src="{{active.path}}" mode="scaleToFill" style="{{imageTransform}}" />
+        <view wx:if="{{tool === 'crop'}}" class="crop-box" style="{{cropStyle}}" catchtouchstart="cropStart" catchtouchmove="cropMove" catchtouchend="cropEnd" catchtouchcancel="cropEnd">
+          <view class="guide guide-v one"></view><view class="guide guide-v two"></view><view class="guide guide-h one"></view><view class="guide guide-h two"></view>
+          <view wx:for="{{['nw','ne','sw','se']}}" wx:key="*this" class="crop-handle {{item}}" data-corner="{{item}}" catchtouchstart="cropStart" catchtouchmove="cropMove" catchtouchend="cropEnd" />
+          <text class="crop-size">{{cropLabel}}</text>
+        </view>
+        <view wx:if="{{tool === 'watermark'}}" class="watermark-layer {{options.watermarkPosition}}">
+          <block wx:if="{{options.watermarkPosition === 'tile'}}"><text wx:for="{{watermarkTiles}}" wx:key="*this" style="{{watermarkStyle}}">{{options.watermarkText}}</text></block>
+          <text wx:else style="{{watermarkStyle}}">{{options.watermarkText}}</text>
+        </view>
+        <view wx:if="{{tool === 'grid'}}" class="grid-preview" style="grid-template-columns:repeat({{options.gridCols}},1fr);grid-template-rows:repeat({{options.gridRows}},1fr);">
+          <view wx:for="{{[0,1,2,3,4,5,6,7,8]}}" wx:key="*this" wx:if="{{index < options.gridCols * options.gridRows}}"><text>{{index + 1}}</text></view>
+        </view>
+      </view>
+    </view>
+    <view class="image-meta"><text>{{active.width}} × {{active.height}} px</text><text>{{active.sizeText}}</text>
+      <view class="transform-tools" wx:if="{{tool !== 'crop' && tool !== 'grid' && tool !== 'collage'}}">
+        <button aria-label="旋转90度" data-key="rotation" bindtap="transform" disabled="{{busy}}"><image src="/images/ui/rotate-cw.svg" /></button>
+        <button aria-label="水平翻转" class="{{options.flipX ? 'is-active' : ''}}" data-key="flipX" bindtap="transform" disabled="{{busy}}"><image src="/images/ui/flip-horizontal.svg" /></button>
+        <button aria-label="垂直翻转" class="{{options.flipY ? 'is-active' : ''}}" data-key="flipY" bindtap="transform" disabled="{{busy}}"><image src="/images/ui/flip-vertical.svg" /></button>
+      </view>
+    </view>
+    <view class="filmstrip" wx:if="{{images.length > 1}}">
+      <scroll-view scroll-x class="thumb-scroll"><view class="thumb-track">
+        <button wx:for="{{images}}" wx:key="id" class="thumb {{activeIndex === index ? 'active' : ''}}" data-index="{{index}}" bindtap="selectImage"><image src="{{item.path}}" mode="aspectFill" /><text>{{index + 1}}</text></button>
+      </view></scroll-view>
+      <button class="icon-button" aria-label="移除选中图片" bindtap="removeImage" disabled="{{busy}}"><image src="/images/ui/trash.svg" /></button>
+    </view>
+    <view wx:if="{{tool === 'collage' && images.length > 1}}" class="reorder-row">
+      <text>第 {{activeIndex + 1}} 张</text><button data-direction="-1" bindtap="moveImage" disabled="{{activeIndex === 0 || busy}}"><image src="/images/ui/arrow-left.svg" />前移</button>
+      <button data-direction="1" bindtap="moveImage" disabled="{{activeIndex === images.length - 1 || busy}}">后移<image src="/images/ui/arrow-right.svg" /></button>
+      <button wx:if="{{swapIndex >= 0}}" class="text-button" bindtap="startSwap" data-index="-1">取消交换</button>
+    </view>
+
+    <view class="settings">
+      <view class="section-heading"><text>处理参数</text><button aria-label="重置参数" class="icon-button" bindtap="resetOptions" disabled="{{busy}}"><image src="/images/ui/rotate-ccw.svg" /></button></view>
+
+      <block wx:if="{{tool === 'compress'}}">
+        <view class="field-line"><text>压缩质量</text><text class="value">{{options.quality}}%</text></view>
+        <slider min="10" max="100" step="5" value="{{options.quality}}" activeColor="#137d68" backgroundColor="#e5e9e7" block-size="22" data-key="quality" bindchange="changeOption" disabled="{{busy || options.format === 'png'}}" />
+        <view class="field-line"><text>目标体积</text><picker range="{{targetLabels}}" value="{{targetIndex}}" bindchange="setTarget" disabled="{{busy}}"><view class="picker-value">{{targetLabels[targetIndex]}}<image src="/images/ui/chevron-down.svg" /></view></picker></view>
+      </block>
+      <block wx:if="{{tool === 'crop'}}">
+        <view class="field-label">裁剪比例</view>
+        <view class="segments ratio-segments"><button wx:for="{{ratios}}" wx:key="label" class="{{ratioIndex === index ? 'selected' : ''}}" data-index="{{index}}" bindtap="setRatio" disabled="{{busy}}">{{item.label}}</button></view>
+      </block>
+      <block wx:if="{{tool === 'resize'}}">
+        <view class="field-line"><text>尺寸预设</text><picker range="{{sizePresets}}" range-key="label" value="{{sizePresetIndex}}" bindchange="setSizePreset" disabled="{{busy}}"><view class="picker-value">{{sizePresets[sizePresetIndex].label}}<image src="/images/ui/chevron-down.svg" /></view></picker></view>
+        <view class="dimensions"><view><text>宽度 / px</text><input type="number" value="{{options.width}}" data-key="width" bindblur="changeOption" disabled="{{busy}}" /></view><image src="/images/ui/x.svg" /><view><text>高度 / px</text><input type="number" value="{{options.height}}" data-key="height" bindblur="changeOption" disabled="{{busy}}" /></view></view>
+        <view class="field-line"><text>锁定宽高比</text><switch checked="{{options.keepRatio}}" color="#137d68" data-key="keepRatio" bindchange="changeOption" disabled="{{busy}}" /></view>
+      </block>
+      <block wx:if="{{tool === 'watermark'}}">
+        <input class="text-input" placeholder="输入水印文字" value="{{options.watermarkText}}" maxlength="80" data-key="watermarkText" bindinput="changeOption" disabled="{{busy}}" />
+        <view class="field-line"><text>文字颜色</text><view class="swatches"><button wx:for="{{colors}}" wx:key="*this" class="swatch {{options.color === item ? 'selected' : ''}}" style="background:{{item}};" aria-label="{{item}}" data-key="color" data-value="{{item}}" bindtap="pickOption" disabled="{{busy}}" /></view></view>
+        <view class="field-line"><text>字号</text><text class="value">{{options.fontSize}} px</text></view><slider min="12" max="200" step="2" value="{{options.fontSize}}" activeColor="#137d68" block-size="22" data-key="fontSize" bindchange="changeOption" disabled="{{busy}}" />
+        <view class="field-line"><text>不透明度</text><text class="value">{{options.opacity}}%</text></view><slider min="5" max="100" value="{{options.opacity}}" activeColor="#137d68" block-size="22" data-key="opacity" bindchange="changeOption" disabled="{{busy}}" />
+        <view class="field-line"><text>旋转角度</text><text class="value">{{options.angle}}°</text></view><slider min="-90" max="90" step="5" value="{{options.angle}}" activeColor="#137d68" block-size="22" data-key="angle" bindchange="changeOption" disabled="{{busy}}" />
+        <view class="segments"><button wx:for="{{positions}}" wx:key="id" class="{{options.watermarkPosition === item.id ? 'selected' : ''}}" data-key="watermarkPosition" data-value="{{item.id}}" bindtap="pickOption" disabled="{{busy}}">{{item.label}}</button></view>
+      </block>
+      <block wx:if="{{tool === 'grid'}}">
+        <view class="segments wrap"><button wx:for="{{gridPresets}}" wx:key="label" class="{{options.gridRows === item.rows && options.gridCols === item.cols ? 'selected' : ''}}" data-rows="{{item.rows}}" data-cols="{{item.cols}}" bindtap="setGrid" disabled="{{busy}}">{{item.label}}</button></view>
+      </block>
+      <block wx:if="{{tool === 'collage'}}">
+        <view class="segments"><button wx:for="{{layouts}}" wx:key="id" class="{{options.collageLayout === item.id ? 'selected' : ''}}" data-key="collageLayout" data-value="{{item.id}}" bindtap="pickOption" disabled="{{busy}}">{{item.label}}</button></view>
+        <view wx:if="{{options.collageLayout === 'grid'}}" class="field-line"><text>列数</text><view class="segments compact"><button wx:for="{{[2,3]}}" wx:key="*this" class="{{options.columns === item ? 'selected' : ''}}" data-key="columns" data-value="{{item}}" bindtap="pickOption" disabled="{{busy}}">{{item}}</button></view></view>
+        <view class="field-line"><text>间距</text><text class="value">{{options.gap}} px</text></view><slider min="0" max="80" step="2" value="{{options.gap}}" activeColor="#137d68" block-size="22" data-key="gap" bindchange="changeOption" disabled="{{busy}}" />
+        <view class="field-line"><text>输出宽度</text><view class="segments compact"><button wx:for="{{[1080,1800,3000]}}" wx:key="*this" class="{{options.width === item ? 'selected' : ''}}" data-key="width" data-value="{{item}}" bindtap="pickOption" disabled="{{busy}}">{{item}}</button></view></view>
+      </block>
+      <view class="field-line format-field"><text>输出格式</text><view class="segments compact"><button class="{{options.format === 'jpg' ? 'selected' : ''}}" data-key="format" data-value="jpg" bindtap="pickOption" disabled="{{busy}}">JPG</button><button class="{{options.format === 'png' ? 'selected' : ''}}" data-key="format" data-value="png" bindtap="pickOption" disabled="{{busy}}">PNG</button></view></view>
+      <view wx:if="{{options.format === 'jpg' || tool === 'collage'}}" class="field-line"><text>背景颜色</text><view class="swatches"><button wx:for="{{colors}}" wx:key="*this" class="swatch {{options.background === item ? 'selected' : ''}}" style="background:{{item}};" aria-label="{{item}}" data-key="background" data-value="{{item}}" bindtap="pickOption" disabled="{{busy}}" /></view></view>
+    </view>
+
+    <view id="results" class="results" wx:if="{{results.length}}">
+      <view class="section-heading"><text>处理结果</text><text class="result-count">{{resultSummary}}</text></view>
+      <view class="result-grid {{results.length === 1 ? 'single' : ''}}">
+        <view class="result-item" wx:for="{{results}}" wx:key="id">
+          <view class="result-photo-wrap"><image class="result-photo" src="{{showOriginal && results.length === 1 ? active.path : item.path}}" mode="aspectFit" data-index="{{index}}" bindtap="previewResult" />
+            <button wx:if="{{results.length === 1 && tool !== 'collage' && tool !== 'grid'}}" class="compare" bindtouchstart="compareStart" bindtouchend="compareEnd" bindtouchcancel="compareEnd">{{showOriginal ? '原图' : '按住对比'}}</button>
+          </view>
+          <view class="result-meta"><text>{{item.width}} × {{item.height}}</text><text>{{item.formatText}} · {{item.sizeText}}</text></view>
+          <text class="warning" wx:if="{{item.warning}}">{{item.warning}}</text>
+          <view class="result-actions"><button data-index="{{index}}" bindtap="reuseResult" disabled="{{saving}}"><image src="/images/ui/sliders-horizontal.svg" />继续编辑</button><button data-index="{{index}}" bindtap="saveResults" disabled="{{saving}}" aria-label="保存此图片"><image src="/images/ui/download.svg" /></button></view>
+        </view>
+      </view>
+    </view>
+  </block>
+  <view class="error-message" wx:if="{{error}}"><image src="/images/ui/circle-alert.svg" /><text>{{error}}</text></view>
+</view>
+
+<view class="bottom-bar" wx:if="{{active}}">
+  <view wx:if="{{busy}}" class="progress-row"><view><text>{{progressLabel}}</text><progress percent="{{progress}}" stroke-width="3" activeColor="#137d68" /></view><button bindtap="cancelProcess">取消</button></view>
+  <block wx:else><view class="bottom-info"><text>{{results.length ? '图片已生成' : (tool === 'crop' || tool === 'grid' ? '当前图片' : images.length + ' 张图片')}}</text><text class="bottom-caption">{{results.length ? resultSummary : '本机处理'}}</text></view>
+    <button wx:if="{{results.length}}" class="primary export-button" bindtap="saveResults" loading="{{saving}}" disabled="{{saving}}"><image src="/images/ui/download-white.svg" />{{results.length > 1 ? '保存全部' : '保存到相册'}}</button>
+    <button wx:else class="primary export-button" bindtap="process"><image src="/images/ui/sparkles-white.svg" />生成图片</button>
+  </block>
+</view>
+<canvas type="2d" id="renderCanvas" class="render-canvas" />

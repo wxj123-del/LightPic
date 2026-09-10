@@ -1,0 +1,10 @@
+page { background: #f5f6f7; color: #202522; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; font-size: 14px; line-height: 1.5; letter-spacing: 0; }
+view, button, input, text, image, scroll-view { box-sizing: border-box; }
+button { margin: 0; padding: 0; border-radius: 6px; font-size: 14px; line-height: 1.5; background: transparent; color: inherit; }
+button::after { border: 0; }
+button:not([size='mini']) { width: auto; margin: 0; padding: 0; }
+button[disabled] { color: #8a938e; background: #e9edeb; }
+button[loading] { opacity: .75; }
+.icon { width: 20px; height: 20px; flex-shrink: 0; }
+.primary { background: #137d68; color: #fff; font-weight: 600; }
+.muted { color: #758078; }

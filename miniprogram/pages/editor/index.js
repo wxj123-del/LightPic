@@ -1,0 +1,378 @@
+const engine = require('../../utils/image-engine');
+const history = require('../../utils/history');
+const geometry = require('../../utils/geometry');
+
+const TOOLS = [
+  { id: 'compress', name: '压缩' }, { id: 'crop', name: '裁剪' },
+  { id: 'resize', name: '尺寸' }, { id: 'watermark', name: '水印' },
+  { id: 'grid', name: '切图' }, { id: 'collage', name: '拼图' },
+  { id: 'convert', name: '格式' },
+];
+const RATIOS = [
+  { label: '自由', value: 0 }, { label: '1:1', value: 1 },
+  { label: '4:3', value: 4 / 3 }, { label: '3:4', value: 3 / 4 },
+  { label: '16:9', value: 16 / 9 }, { label: '9:16', value: 9 / 16 },
+];
+const SIZE_PRESETS = [
+  { label: '原始尺寸', width: 0, height: 0 }, { label: '长边 1080 px', edge: 1080 },
+  { label: '长边 1920 px', edge: 1920 }, { label: '头像 512 × 512', width: 512, height: 512 },
+  { label: '封面 1200 × 900', width: 1200, height: 900 },
+];
+const sizeText = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+const cloneDefaults = () => Object.assign({}, engine.DEFAULT_OPTIONS, { crop: null });
+const wxCall = (name, args) => new Promise((resolve, reject) => wx[name](Object.assign({}, args, { success: resolve, fail: reject })));
+
+Page({
+  data: {
+    tools: TOOLS, tool: 'compress', images: [], activeIndex: 0, active: null,
+    options: cloneDefaults(), ratios: RATIOS, ratioIndex: 0, cropStyle: '', cropLabel: '',
+    frameStyle: '', imageTransform: '', watermarkStyle: '', watermarkTiles: Array.from({ length: 12 }, (_, i) => i),
+    sizePresets: SIZE_PRESETS, sizePresetIndex: 0,
+    colors: ['#ffffff', '#202522', '#e05252', '#f2bd49', '#137d68', '#457bd5'],
+    positions: [{ id: 'bottomRight', label: '右下角' }, { id: 'center', label: '居中' }, { id: 'tile', label: '平铺' }],
+    layouts: [{ id: 'grid', label: '网格' }, { id: 'horizontal', label: '横向' }, { id: 'vertical', label: '纵向' }],
+    gridPresets: [{ rows: 3, cols: 3, label: '九宫格' }, { rows: 2, cols: 2, label: '四宫格' }, { rows: 1, cols: 3, label: '横三格' }, { rows: 3, cols: 1, label: '竖三格' }],
+    targetLabels: ['不限体积', '200 KB', '500 KB', '1 MB', '2 MB'], targetIndex: 0,
+    results: [], busy: false, saving: false, progress: 0, progressLabel: '',
+    error: '', resultSummary: '', showOriginal: false, canBatch: true, swapIndex: -1,
+    collageStyle: '', collageCells: [], importing: false,
+  },
+
+  onLoad(query) {
+    const tool = TOOLS.some((t) => t.id === query.tool) ? query.tool : 'compress';
+    this.setTool(tool);
+    if (query.demo === '1') this.loadPaths(['/images/sample.jpg']);
+    else if (query.path) this.loadPaths([decodeURIComponent(query.path)]);
+  },
+  onReady() {
+    this._canvasReady = new Promise((resolve, reject) => {
+      this.createSelectorQuery().select('#renderCanvas').fields({ node: true, size: true }).exec((nodes) => {
+        if (nodes[0] && nodes[0].node) resolve(nodes[0].node);
+        else reject(new Error('画布初始化失败，请重新打开页面'));
+      });
+    });
+    this._canvasReady.catch(() => {});
+  },
+  onUnload() {
+    this._gone = true;
+    if (this._signal) this._signal.aborted = true;
+    if (!this.data.busy) this.cleanupWorkingCopies();
+  },
+  onResize() { this.measureFrame(); },
+  setTool(tool) {
+    const options = Object.assign({}, this.data.options, { tool, rotation: 0, flipX: false, flipY: false });
+    if (tool === 'collage') Object.assign(options, { width: 1800, height: 1800 });
+    else if (this.data.active) Object.assign(options, { width: this.data.active.width, height: this.data.active.height });
+    this.setData({ tool, options, results: [], error: '', imageTransform: '', ratioIndex: 0,
+      canBatch: !['crop', 'grid'].includes(tool), swapIndex: -1 });
+    wx.setNavigationBarTitle({ title: `${TOOLS.find((t) => t.id === tool).name} · LightPic` });
+    this.measureFrame(true);
+    this.updateCollage();
+  },
+  switchTool(e) { if (!this.data.busy) this.setTool(e.currentTarget.dataset.id); },
+  async chooseImages() {
+    if (this.data.busy) return;
+    const count = this.data.canBatch ? 9 - this.data.images.length : 1;
+    if (count <= 0) { wx.showToast({ title: '一次最多处理 9 张图片', icon: 'none' }); return; }
+    try {
+      const res = await wxCall('chooseMedia', { count, mediaType: ['image'], sizeType: ['original'], sourceType: ['album', 'camera'] });
+      await this.loadPaths(res.tempFiles.map((f) => f.tempFilePath), this.data.canBatch);
+    } catch (err) { if (!/cancel/i.test(err.errMsg || err.message || '')) this.showError(err, '无法选择图片'); }
+  },
+  useDemo() { this.loadPaths(['/images/sample.jpg']); },
+  async loadPaths(paths, append = false) {
+    if (this.data.busy || this.data.importing) return;
+    this.setData({ error: '', importing: true });
+    try {
+      const added = [];
+      for (let i = 0; i < paths.length; i++) {
+        const source = await this.copyHistorySource(paths[i]);
+        const info = await engine.getImageInfo(source);
+        added.push(Object.assign({}, info, { id: `${Date.now()}-${i}`, name: `图片 ${i + 1}`, sizeText: sizeText(info.size) }));
+      }
+      if (this._gone) return;
+      const images = (append ? this.data.images : []).concat(added).slice(0, 9);
+      const active = images[0];
+      const options = Object.assign({}, this.data.options, { crop: null, rotation: 0, flipX: false, flipY: false });
+      if (this.data.tool !== 'collage') Object.assign(options, { width: active.width, height: active.height });
+      this.setData({ images, active, activeIndex: 0, options, results: [], imageTransform: '', swapIndex: -1 });
+      this.measureFrame(true);
+      this.updateCollage();
+    } catch (err) { this.showError(err, '图片读取失败，请选择 JPG 或 PNG 图片'); }
+    finally {
+      if (!this._gone) this.setData({ importing: false });
+      else this.cleanupWorkingCopies();
+    }
+  },
+  async copyHistorySource(path) {
+    if (!wx.env || !path.startsWith(wx.env.USER_DATA_PATH + '/lightpic-history/')) return path;
+    const fs = wx.getFileSystemManager();
+    const extension = /\.png$/i.test(path) ? 'png' : 'jpg';
+    const destination = `${wx.env.USER_DATA_PATH}/lightpic-working-${Date.now()}-${Math.random().toString(36).slice(2, 9)}.${extension}`;
+    await new Promise((resolve, reject) => fs.copyFile({ srcPath: path, destPath: destination, success: resolve, fail: reject }));
+    this._workingCopies = (this._workingCopies || []).concat(destination);
+    return destination;
+  },
+  cleanupWorkingCopies() {
+    if (!this._workingCopies) return;
+    const fs = wx.getFileSystemManager();
+    this._workingCopies.forEach((filePath) => fs.unlink({ filePath, fail() {} }));
+    this._workingCopies = [];
+  },
+  selectImage(e) {
+    if (this.data.busy) return;
+    const index = Number(e.currentTarget.dataset.index);
+    if (this.data.swapIndex >= 0) {
+      const images = this.data.images.slice();
+      [images[index], images[this.data.swapIndex]] = [images[this.data.swapIndex], images[index]];
+      this.setData({ images, swapIndex: -1, active: images[index], activeIndex: index, results: [] });
+      this.updateCollage();
+    } else this.setData({ activeIndex: index, active: this.data.images[index], results: [] });
+    this.measureFrame(true);
+  },
+  startSwap(e) {
+    if (this.data.tool === 'collage' && !this.data.busy) this.setData({ swapIndex: Number(e.currentTarget.dataset.index) });
+  },
+  moveImage(e) {
+    const from = this.data.activeIndex;
+    const to = from + Number(e.currentTarget.dataset.direction);
+    if (to < 0 || to >= this.data.images.length || this.data.busy) return;
+    const images = this.data.images.slice();
+    [images[from], images[to]] = [images[to], images[from]];
+    this.setData({ images, activeIndex: to, results: [] });
+    this.updateCollage();
+  },
+  removeImage() {
+    if (this.data.busy) return;
+    const images = this.data.images.filter((_, i) => i !== this.data.activeIndex);
+    this.setData({ images, activeIndex: 0, active: images[0] || null, results: [], swapIndex: -1 });
+    this.measureFrame(true);
+    this.updateCollage();
+  },
+  updateOption(key, value) {
+    if (key === 'format' && value === 'png') this.setData({ targetIndex: 0, 'options.targetKB': 0 });
+    this.setData({ [`options.${key}`]: value, results: [], error: '' });
+    if (key === 'rotation' || key === 'flipX' || key === 'flipY') {
+      const o = this.data.options;
+      const a = this.data.active;
+      const fit = a && o.rotation % 180 ? Math.min(a.width / a.height, a.height / a.width) : 1;
+      this.setData({ imageTransform: `transform:rotate(${o.rotation}deg) scale(${(o.flipX ? -1 : 1) * fit},${(o.flipY ? -1 : 1) * fit});` });
+    }
+    if (this.data.tool === 'watermark') this.updateWatermark();
+    if (this.data.tool === 'collage') this.updateCollage();
+  },
+  changeOption(e) {
+    if (this.data.busy) return;
+    const key = e.currentTarget.dataset.key;
+    let value = e.detail.value;
+    if (['quality', 'targetKB', 'width', 'height', 'fontSize', 'opacity', 'angle', 'gap', 'columns'].includes(key)) value = Number(value);
+    if (['width', 'height'].includes(key)) {
+      if (!Number.isFinite(value) || value < 1) return;
+      value = Math.min(4096, Math.round(value));
+      if (this.data.options.keepRatio && this.data.active && this.data.tool !== 'collage') {
+        const natural = geometry.rotatedDimensions(this.data.active.width, this.data.active.height, this.data.options.rotation);
+        const ratio = natural.width / natural.height;
+        const other = key === 'width' ? Math.max(1, Math.round(value / ratio)) : Math.max(1, Math.round(value * ratio));
+        if (other > 4096) value = Math.round(value * 4096 / other);
+        this.setData({ [`options.${key === 'width' ? 'height' : 'width'}`]: Math.min(4096, other) });
+      }
+    }
+    this.updateOption(key, value);
+  },
+  pickOption(e) {
+    if (!this.data.busy) this.updateOption(e.currentTarget.dataset.key, e.currentTarget.dataset.value);
+  },
+  setTarget(e) {
+    const index = Number(e.detail.value);
+    this.setData({ targetIndex: index });
+    this.updateOption('targetKB', [0, 200, 500, 1024, 2048][index]);
+    if (index) this.updateOption('format', 'jpg');
+  },
+  setSizePreset(e) {
+    const index = Number(e.detail.value);
+    const preset = SIZE_PRESETS[index];
+    const a = this.data.active;
+    if (!a) return;
+    const natural = geometry.rotatedDimensions(a.width, a.height, this.data.options.rotation);
+    let width = preset.width || natural.width; let height = preset.height || natural.height;
+    if (preset.edge) {
+      const factor = Math.min(1, preset.edge / Math.max(natural.width, natural.height));
+      width = Math.round(natural.width * factor); height = Math.round(natural.height * factor);
+    }
+    this.setData({ sizePresetIndex: index, 'options.width': width, 'options.height': height,
+      'options.keepRatio': !preset.width, results: [] });
+  },
+  setGrid(e) {
+    this.setData({ 'options.gridRows': Number(e.currentTarget.dataset.rows), 'options.gridCols': Number(e.currentTarget.dataset.cols), results: [] });
+  },
+  transform(e) {
+    const key = e.currentTarget.dataset.key;
+    if (key === 'rotation' && this.data.tool === 'resize') {
+      this.setData({ 'options.width': this.data.options.height, 'options.height': this.data.options.width });
+    }
+    this.updateOption(key, key === 'rotation' ? (this.data.options.rotation + 90) % 360 : !this.data.options[key]);
+  },
+  measureFrame(reset = false) {
+    if (!this.data.active) return;
+    wx.nextTick(() => {
+      if (this._gone) return;
+      this.createSelectorQuery().select('.stage').boundingClientRect((rect) => {
+        if (!rect) return;
+        const a = this.data.active;
+        const scale = Math.min((rect.width - 32) / a.width, (rect.height - 32) / a.height);
+        this._frame = { width: a.width * scale, height: a.height * scale, scale };
+        this.setData({ frameStyle: `width:${this._frame.width}px;height:${this._frame.height}px;` });
+        if (reset || !this._crop) this.resetCrop();
+        else this.syncCrop();
+        this.updateWatermark();
+        this.updateCollage();
+      }).exec();
+    });
+  },
+  setRatio(e) { this.setData({ ratioIndex: Number(e.currentTarget.dataset.index), results: [] }); this.resetCrop(); },
+  resetCrop() {
+    const a = this.data.active;
+    if (!a) return;
+    const ratio = RATIOS[this.data.ratioIndex].value;
+    let width = a.width; let height = a.height;
+    if (ratio) { if (width / height > ratio) width = height * ratio; else height = width / ratio; }
+    this._crop = { x: (a.width - width) / 2, y: (a.height - height) / 2, width, height };
+    this.syncCrop();
+  },
+  syncCrop() {
+    if (!this._crop || !this._frame) return;
+    const c = this._crop; const s = this._frame.scale;
+    this.setData({ cropStyle: `left:${c.x * s}px;top:${c.y * s}px;width:${c.width * s}px;height:${c.height * s}px;`,
+      cropLabel: `${Math.round(c.width)} × ${Math.round(c.height)}`, 'options.crop': Object.assign({}, c) });
+  },
+  cropStart(e) {
+    if (this.data.busy || !this._crop || !e.touches[0]) return;
+    const t = e.touches[0];
+    this._drag = { x: t.clientX, y: t.clientY, crop: Object.assign({}, this._crop), corner: e.currentTarget.dataset.corner || '' };
+    this.setData({ results: [] });
+  },
+  cropMove(e) {
+    if (!this._drag || !e.touches[0] || !this._frame) return;
+    const d = this._drag; const a = this.data.active; const c = d.crop;
+    const dx = (e.touches[0].clientX - d.x) / this._frame.scale;
+    const dy = (e.touches[0].clientY - d.y) / this._frame.scale;
+    const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+    if (!d.corner) {
+      this._crop = Object.assign({}, c, { x: clamp(c.x + dx, 0, a.width - c.width), y: clamp(c.y + dy, 0, a.height - c.height) });
+    } else {
+      const west = d.corner.includes('w'); const north = d.corner.includes('n');
+      const anchorX = west ? c.x + c.width : c.x; const anchorY = north ? c.y + c.height : c.y;
+      const maxW = west ? anchorX : a.width - anchorX; const maxH = north ? anchorY : a.height - anchorY;
+      const min = Math.min(24 / this._frame.scale, maxW, maxH);
+      let width = clamp(c.width + (west ? -dx : dx), min, maxW);
+      let height = clamp(c.height + (north ? -dy : dy), min, maxH);
+      const ratio = RATIOS[this.data.ratioIndex].value;
+      if (ratio) {
+        width = Math.max(width, height * ratio);
+        width = Math.min(width, maxW, maxH * ratio); height = width / ratio;
+      }
+      this._crop = { x: west ? anchorX - width : anchorX, y: north ? anchorY - height : anchorY, width, height };
+    }
+    this.syncCrop();
+  },
+  cropEnd() { this._drag = null; },
+  updateWatermark() {
+    if (!this._frame || !this.data.active) return;
+    const o = this.data.options;
+    this.setData({ watermarkStyle: `font-size:${Math.max(3, o.fontSize * this._frame.scale)}px;color:${o.color};opacity:${o.opacity / 100};transform:rotate(${o.angle}deg);` });
+  },
+  updateCollage() {
+    const o = this.data.options; const n = this.data.images.length;
+    if (this.data.tool !== 'collage' || n < 2) return;
+    const plan = geometry.collagePlan(n, o);
+    const windowWidth = wx.getWindowInfo ? wx.getWindowInfo().windowWidth : wx.getSystemInfoSync().windowWidth;
+    const maxW = Math.min(696, windowWidth - 64);
+    const maxH = windowWidth >= 600 ? 388 : windowWidth <= 350 ? 218 : 268;
+    const scale = Math.min(maxW / plan.width, maxH / plan.height);
+    this.setData({ collageStyle: `background:${o.background};width:${plan.width * scale}px;height:${plan.height * scale}px;`,
+      collageCells: this.data.images.map((img, i) => Object.assign({}, img, { style: `left:${plan.cells[i].x * scale}px;top:${plan.cells[i].y * scale}px;width:${plan.cells[i].width * scale}px;height:${plan.cells[i].height * scale}px;` })) });
+  },
+  async resetOptions() {
+    if (this.data.busy) return;
+    const answer = await wxCall('showModal', { title: '重置处理参数？', content: '已选择的图片会保留。', confirmText: '重置' });
+    if (!answer.confirm) return;
+    this.setData({ options: cloneDefaults(), targetIndex: 0, sizePresetIndex: 0 });
+    this.setTool(this.data.tool);
+  },
+  async process() {
+    if (this.data.busy || this.data.importing || !this.data.images.length) return;
+    if (this.data.tool === 'collage' && this.data.images.length < 2) { wx.showToast({ title: '请至少选择 2 张图片', icon: 'none' }); return; }
+    if (this.data.tool === 'watermark' && !this.data.options.watermarkText.trim()) { this.setData({ error: '请填写水印文字' }); return; }
+    this._signal = { aborted: false };
+    this.setData({ busy: true, error: '', results: [], progress: 0, progressLabel: '准备图片' });
+    try {
+      const canvas = await this._canvasReady;
+      let images = this.data.images;
+      if (['crop', 'grid'].includes(this.data.tool)) images = [this.data.active];
+      const options = Object.assign({}, this.data.options, { tool: this.data.tool, signal: this._signal });
+      const results = await engine.processImages(canvas, images, options, (p) => {
+        if (!this._gone) this.setData({ progress: Math.round(p.completed / p.total * 100), progressLabel: p.label || '处理中' });
+      });
+      if (this._gone || this._signal.aborted) return;
+      const bytes = results.reduce((sum, r) => sum + r.size, 0);
+      const original = images.reduce((sum, r) => sum + r.size, 0);
+      const change = original ? Math.round((1 - bytes / original) * 100) : 0;
+      const summary = `${results.length} 张 · ${sizeText(bytes)}${this.data.tool === 'compress' ? (change >= 0 ? ` · 减少 ${change}%` : ` · 增加 ${Math.abs(change)}%`) : ''}`;
+      this.setData({ results: results.map((r, i) => Object.assign({}, r, { id: i, sizeText: sizeText(r.size), formatText: r.format.toUpperCase() })), resultSummary: summary, showOriginal: false });
+      try {
+        const saved = await history.addHistory(results, this.data.tool);
+        if (saved.length < results.length) this.setData({ error: '部分结果超过历史容量，请及时保存到相册。' });
+      }
+      catch (err) { this.setData({ error: '结果已生成，但历史存储空间不足。请先保存到相册。' }); }
+      wx.pageScrollTo({ selector: '#results', duration: 250 });
+    } catch (err) {
+      if (!this._gone && err.partialResults && err.partialResults.length) {
+        const partial = err.partialResults;
+        this.setData({ results: partial.map((r, i) => Object.assign({}, r, { id: i, sizeText: sizeText(r.size), formatText: r.format.toUpperCase() })),
+          resultSummary: `已完成 ${partial.length} 张`, error: `${this._signal.aborted ? '处理已取消' : '部分图片处理失败'}，已完成的图片仍可保存。` });
+        try { await history.addHistory(partial, this.data.tool); } catch (_) { /* Current results remain available for saving. */ }
+      } else if (!this._signal.aborted) this.showError(err, '处理失败，请换一张图片或减小输出尺寸');
+    } finally {
+      if (!this._gone) this.setData({ busy: false });
+      else this.cleanupWorkingCopies();
+    }
+  },
+  cancelProcess() { if (this._signal) this._signal.aborted = true; this.setData({ progressLabel: '正在取消' }); },
+  previewResult(e) { const index = Number(e.currentTarget.dataset.index || 0); wx.previewImage({ current: this.data.results[index].path, urls: this.data.results.map((r) => r.path) }); },
+  compareStart() { this.setData({ showOriginal: true }); },
+  compareEnd() { this.setData({ showOriginal: false }); },
+  async ensureAlbum() {
+    const settings = await wxCall('getSetting');
+    if (settings.authSetting['scope.writePhotosAlbum'] === false) {
+      const res = await wxCall('showModal', { title: '需要相册权限', content: '开启相册权限后即可保存处理结果。', confirmText: '去设置' });
+      if (!res.confirm) return false;
+      const opened = await wxCall('openSetting');
+      return !!opened.authSetting['scope.writePhotosAlbum'];
+    }
+    return true;
+  },
+  async saveResults(e) {
+    if (this.data.saving) return;
+    let saved = 0;
+    try {
+      if (!(await this.ensureAlbum())) return;
+      this.setData({ saving: true, error: '' });
+      const index = e.currentTarget.dataset.index;
+      const results = index === undefined ? this.data.results : [this.data.results[Number(index)]];
+      for (const r of results) { await wxCall('saveImageToPhotosAlbum', { filePath: r.path }); saved++; }
+      wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
+    } catch (err) { this.showError(err, `已保存 ${saved} 张，其余未保存，请检查相册权限`); }
+    finally { if (!this._gone) this.setData({ saving: false }); }
+  },
+  reuseResult(e) {
+    const index = Number(e.currentTarget.dataset.index || 0);
+    this.loadPaths([this.data.results[index].path]);
+    wx.pageScrollTo({ scrollTop: 0, duration: 200 });
+  },
+  showError(err, fallback) {
+    if (this._gone) return;
+    const message = err.message || '';
+    this.setData({ error: /[\u4e00-\u9fff]/.test(message) ? message : fallback });
+  },
+  noop() {},
+});
