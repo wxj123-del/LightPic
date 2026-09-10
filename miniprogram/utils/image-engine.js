@@ -19,6 +19,7 @@ const WORKFLOW_DEFAULTS = {
 };
 
 const activeCanvases = new WeakSet();
+const pendingExports = new WeakSet();
 const pixelSampleCache = new Map();
 const PIXEL_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const PIXEL_CACHE_MAX_ENTRIES = 18;
@@ -48,6 +49,9 @@ function invoke(api, parameters, signal, timeout, waitForCompletion) {
   return new Promise((resolve, reject) => {
     let finished = false;
     let timer;
+    // A timeout does not stop the native export from reading this canvas.
+    const canvas = waitForCompletion && parameters.canvas;
+    if (canvas) pendingExports.add(canvas);
     const settle = (error, result) => {
       if (finished) return;
       finished = true;
@@ -62,12 +66,18 @@ function invoke(api, parameters, signal, timeout, waitForCompletion) {
     try {
       api(Object.assign({}, parameters, {
         success: (result) => {
+          if (canvas) pendingExports.delete(canvas);
+          if (finished) {
+            if (canvas && result && result.tempFilePath) removeTemporary(result.tempFilePath);
+            return;
+          }
           if (!waitForCompletion && signal && signal.aborted) abort();
           else settle(null, result);
         },
-        fail: (error) => settle(error),
+        fail: (error) => { if (canvas) pendingExports.delete(canvas); settle(error); },
       }));
     } catch (error) {
+      if (canvas) pendingExports.delete(canvas);
       settle(error);
     }
   });
@@ -353,7 +363,7 @@ function optionsWithDefaults(options) {
 
 function validateCanvas(canvas) {
   if (!canvas || typeof canvas.createImage !== 'function' || typeof canvas.getContext !== 'function') throw createError('画布尚未就绪，请稍后再试');
-  if (activeCanvases.has(canvas)) throw createError('正在处理图片，请等待完成', 'BUSY');
+  if (activeCanvases.has(canvas) || pendingExports.has(canvas)) throw createError('正在处理图片，请等待完成', 'BUSY');
 }
 
 function validateSource(source) {

@@ -47,7 +47,10 @@ Page({
     const tool = TOOLS.some((t) => t.id === query.tool) ? query.tool : 'compress';
     this.setTool(tool);
     if (query.demo === '1') this.loadPaths(['/images/sample.jpg']);
-    else if (query.path) this.loadPaths([decodeURIComponent(query.path)]);
+    else if (query.path) {
+      try { this.loadPaths([decodeURIComponent(query.path)]); }
+      catch (_) { this.showError(new Error('图片链接无效，请重新选择图片')); }
+    }
   },
   onReady() {
     this._canvasReady = new Promise((resolve, reject) => {
@@ -66,23 +69,35 @@ Page({
     this._pendingImport = null;
     this.cancelPixelPreview();
     this.removePixelPreview(this._pixelPreviewPath);
+    if (!this.data.busy && !this.data.saving) this.clearResults([]);
     if (!this.data.busy && !this._pixelRendering) this.cleanupWorkingCopies();
   },
   onResize() { this.measureFrame(); },
+  locked() { return this.data.busy || this.data.importing || this.data.saving || this._gone; },
+  clearResults(keepImages = this.data.images) {
+    const keepPaths = new Set((keepImages || []).map((image) => image.path));
+    const outputs = Array.from(new Map((this._retainedOutputs || []).concat(this.data.results).map((result) => [result.path, result])).values());
+    this._retainedOutputs = outputs.filter((result) => keepPaths.has(result.path));
+    this.cleanupResults(outputs.filter((result) => !keepPaths.has(result.path)));
+    if (!this._gone) this.setData({ results: [], resultSummary: '' });
+  },
   setTool(tool) {
+    if (!TOOLS.some((item) => item.id === tool)) return;
+    this.clearResults();
     this.cancelPixelPreview();
     const options = Object.assign({}, this.data.options, { tool, rotation: 0, flipX: false, flipY: false });
     if (tool === 'pixelate' && this.data.tool !== 'pixelate') Object.assign(options, { format: 'png', targetKB: 0 });
     if (tool === 'collage') Object.assign(options, { width: 1800, height: 1800 });
     else if (this.data.active) Object.assign(options, { width: this.data.active.width, height: this.data.active.height });
-    this.setData({ tool, options, results: [], error: '', imageTransform: '', ratioIndex: 0, pixelPreviewReady: false, pixelOriginal: false,
+    this.setData({ tool, options, targetIndex: Math.max(0, [0, 200, 500, 1024, 2048].indexOf(options.targetKB)), sizePresetIndex: 0,
+      results: [], error: '', imageTransform: '', ratioIndex: 0, pixelPreviewReady: false, pixelOriginal: false,
       canBatch: !['crop', 'grid'].includes(tool), swapIndex: -1 });
     wx.setNavigationBarTitle({ title: `${TOOLS.find((t) => t.id === tool).name} · LightPic` });
     this.measureFrame(true);
     this.updateCollage();
     this.schedulePixelPreview();
   },
-  switchTool(e) { if (!this.data.busy) this.setTool(e.currentTarget.dataset.id); },
+  switchTool(e) { if (!this.locked()) this.setTool(e.currentTarget.dataset.id); },
   async chooseImages() {
     if (this.data.busy || this.data.importing || this.data.saving || this._gone) return;
     const count = this.data.canBatch ? 9 - this.data.images.length : 1;
@@ -132,6 +147,7 @@ Page({
       const options = Object.assign({}, this.data.options, { crop: null, rotation: 0, flipX: false, flipY: false });
       if (this.data.tool !== 'collage') Object.assign(options, { width: active.width, height: active.height });
       this._pendingImport = null;
+      this.clearResults(images);
       this.setData({ images, active, activeIndex: 0, options, results: [], imageTransform: '', swapIndex: -1, pixelPreviewReady: false,
         importStatus: '', importError: '', importCanRetry: false });
       this.measureFrame(true);
@@ -170,8 +186,10 @@ Page({
     this._workingCopies = [];
   },
   selectImage(e) {
-    if (this.data.busy) return;
+    if (this.locked()) return;
     const index = Number(e.currentTarget.dataset.index);
+    if (!this.data.images[index]) return;
+    this.clearResults();
     if (this.data.swapIndex >= 0) {
       const images = this.data.images.slice();
       [images[index], images[this.data.swapIndex]] = [images[this.data.swapIndex], images[index]];
@@ -184,20 +202,22 @@ Page({
     this.schedulePixelPreview();
   },
   startSwap(e) {
-    if (this.data.tool === 'collage' && !this.data.busy) this.setData({ swapIndex: Number(e.currentTarget.dataset.index) });
+    if (this.data.tool === 'collage' && !this.locked()) this.setData({ swapIndex: Number(e.currentTarget.dataset.index) });
   },
   moveImage(e) {
     const from = this.data.activeIndex;
     const to = from + Number(e.currentTarget.dataset.direction);
-    if (to < 0 || to >= this.data.images.length || this.data.busy) return;
+    if (to < 0 || to >= this.data.images.length || this.locked()) return;
     const images = this.data.images.slice();
     [images[from], images[to]] = [images[to], images[from]];
+    this.clearResults();
     this.setData({ images, activeIndex: to, results: [] });
     this.updateCollage();
   },
   removeImage() {
-    if (this.data.busy) return;
+    if (this.locked()) return;
     const images = this.data.images.filter((_, i) => i !== this.data.activeIndex);
+    this.clearResults(images);
     this.setData({ images, activeIndex: 0, active: images[0] || null, results: [], swapIndex: -1, pixelPreviewReady: false });
     this.updateImageTransform();
     this.measureFrame(true);
@@ -205,6 +225,8 @@ Page({
     this.schedulePixelPreview();
   },
   updateOption(key, value) {
+    if (this.locked()) return;
+    this.clearResults();
     if (key === 'format' && value === 'png') this.setData({ targetIndex: 0, 'options.targetKB': 0 });
     this.setData({ [`options.${key}`]: value, results: [], error: '' });
     if (key === 'rotation' || key === 'flipX' || key === 'flipY') {
@@ -221,7 +243,7 @@ Page({
     this.setData({ imageTransform: `transform:rotate(${o.rotation}deg) scale(${(o.flipX ? -1 : 1) * fit},${(o.flipY ? -1 : 1) * fit});` });
   },
   changeOption(e) {
-    if (this.data.busy) return;
+    if (this.locked()) return;
     const key = e.currentTarget.dataset.key;
     let value = e.detail.value;
     if (['quality', 'targetKB', 'width', 'height', 'fontSize', 'opacity', 'angle', 'gap', 'columns', 'pixelSize'].includes(key)) value = Number(value);
@@ -232,26 +254,30 @@ Page({
         const natural = geometry.rotatedDimensions(this.data.active.width, this.data.active.height, this.data.options.rotation);
         const ratio = natural.width / natural.height;
         const other = key === 'width' ? Math.max(1, Math.round(value / ratio)) : Math.max(1, Math.round(value * ratio));
-        if (other > 4096) value = Math.round(value * 4096 / other);
+        if (other > 4096) value = Math.max(1, Math.round(value * 4096 / other));
         this.setData({ [`options.${key === 'width' ? 'height' : 'width'}`]: Math.min(4096, other) });
       }
     }
     this.updateOption(key, value);
   },
   pickOption(e) {
-    if (!this.data.busy) this.updateOption(e.currentTarget.dataset.key, e.currentTarget.dataset.value);
+    if (!this.locked()) this.updateOption(e.currentTarget.dataset.key, e.currentTarget.dataset.value);
   },
   setTarget(e) {
+    if (this.locked()) return;
     const index = Number(e.detail.value);
+    if (!Number.isInteger(index) || index < 0 || index >= this.data.targetLabels.length) return;
     this.setData({ targetIndex: index });
     this.updateOption('targetKB', [0, 200, 500, 1024, 2048][index]);
     if (index) this.updateOption('format', 'jpg');
   },
   setSizePreset(e) {
+    if (this.locked()) return;
     const index = Number(e.detail.value);
     const preset = SIZE_PRESETS[index];
     const a = this.data.active;
-    if (!a) return;
+    if (!a || !preset) return;
+    this.clearResults();
     const natural = geometry.rotatedDimensions(a.width, a.height, this.data.options.rotation);
     let width = preset.width || natural.width; let height = preset.height || natural.height;
     if (preset.edge) {
@@ -262,9 +288,12 @@ Page({
       'options.keepRatio': !preset.width, results: [] });
   },
   setGrid(e) {
+    if (this.locked()) return;
+    this.clearResults();
     this.setData({ 'options.gridRows': Number(e.currentTarget.dataset.rows), 'options.gridCols': Number(e.currentTarget.dataset.cols), results: [] });
   },
   transform(e) {
+    if (this.locked()) return;
     const key = e.currentTarget.dataset.key;
     if (key === 'rotation' && this.data.tool === 'resize') {
       this.setData({ 'options.width': this.data.options.height, 'options.height': this.data.options.width });
@@ -273,10 +302,12 @@ Page({
   },
   measureFrame(reset = false) {
     if (!this.data.active) return;
+    const source = this.data.active;
+    const measurement = this._measurement = (this._measurement || 0) + 1;
     wx.nextTick(() => {
       if (this._gone) return;
       this.createSelectorQuery().select('.stage').boundingClientRect((rect) => {
-        if (!rect) return;
+        if (!rect || this._gone || this.data.active !== source || measurement !== this._measurement) return;
         const a = this.data.active;
         const scale = Math.min((rect.width - 32) / a.width, (rect.height - 32) / a.height);
         this._frame = { width: a.width * scale, height: a.height * scale, scale };
@@ -289,7 +320,7 @@ Page({
       }).exec();
     });
   },
-  setRatio(e) { this.setData({ ratioIndex: Number(e.currentTarget.dataset.index), results: [] }); this.resetCrop(); },
+  setRatio(e) { if (!this.locked()) { this.clearResults(); this.setData({ ratioIndex: Number(e.currentTarget.dataset.index), results: [] }); this.resetCrop(); } },
   resetCrop() {
     const a = this.data.active;
     if (!a) return;
@@ -306,13 +337,14 @@ Page({
       cropLabel: `${Math.round(c.width)} × ${Math.round(c.height)}`, 'options.crop': Object.assign({}, c) });
   },
   cropStart(e) {
-    if (this.data.busy || !this._crop || !e.touches[0]) return;
+    if (this.locked() || !this._crop || !e.touches[0]) return;
+    this.clearResults();
     const t = e.touches[0];
     this._drag = { x: t.clientX, y: t.clientY, crop: Object.assign({}, this._crop), corner: e.currentTarget.dataset.corner || '' };
     this.setData({ results: [] });
   },
   cropMove(e) {
-    if (!this._drag || !e.touches[0] || !this._frame) return;
+    if (this.locked() || !this.data.active || !this._drag || !e.touches[0] || !this._frame) return;
     const d = this._drag; const a = this.data.active; const c = d.crop;
     const dx = (e.touches[0].clientX - d.x) / this._frame.scale;
     const dy = (e.touches[0].clientY - d.y) / this._frame.scale;
@@ -438,9 +470,9 @@ Page({
   pixelCompareStart() { this.setData({ pixelOriginal: true }); },
   pixelCompareEnd() { this.setData({ pixelOriginal: false }); },
   async resetOptions() {
-    if (this.data.busy) return;
+    if (this.locked()) return;
     const answer = await wxCall('showModal', { title: '重置处理参数？', content: '已选择的图片会保留。', confirmText: '重置' });
-    if (!answer.confirm) return;
+    if (!answer.confirm || this.locked()) return;
     const options = cloneDefaults();
     if (this.data.tool === 'pixelate') options.format = 'png';
     this.setData({ options, targetIndex: 0, sizePresetIndex: 0 });
@@ -460,6 +492,7 @@ Page({
     }
     this._signal = { aborted: false };
     const options = Object.assign({}, this.data.options, { tool, signal: this._signal });
+    this.clearResults();
     this.setData({ busy: true, error: '', results: [], progress: 0, progressLabel: '准备图片' });
     let outputs = [];
     let accepted = false;
@@ -511,7 +544,7 @@ Page({
     } finally {
       if (!accepted) this.cleanupResults(outputs);
       if (!this._gone) this.setData(Object.assign({ busy: false }, this._signal.aborted && !accepted ? { error: '处理已取消，未经检测的结果未保留' } : {}));
-      else this.cleanupWorkingCopies();
+      else { this.clearResults([]); this.cleanupWorkingCopies(); }
     }
   },
   cancelProcess() { if (this._signal) this._signal.aborted = true; this.setData({ progressLabel: '正在取消' }); },
@@ -555,7 +588,7 @@ Page({
         this.setData({ results: [], resultSummary: '', error: (err.message || '结果需要重新检测') + '，请重新生成并检测' });
       } else this.showError(err, `已保存 ${saved} 张，其余未保存，请检查相册权限`);
     }
-    finally { if (!this._gone) this.setData({ saving: false }); }
+    finally { if (!this._gone) this.setData({ saving: false }); else this.clearResults([]); }
   },
   reuseResult(e) {
     const index = Number(e.currentTarget.dataset.index || 0);

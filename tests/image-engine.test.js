@@ -279,6 +279,33 @@ test('cancelling an active native export keeps the canvas locked until its callb
   assert.ok(mock.removed.includes('cancelled.jpg'));
 });
 
+test('timed out native exports keep the canvas locked and clean late files before retry', async (t) => {
+  const mock = fakePlatform();
+  const originalExport = global.wx.canvasToTempFilePath;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let complete;
+  let started;
+  const exporting = new Promise((resolve) => { started = resolve; });
+  global.wx.canvasToTempFilePath = ({ success }) => { complete = success; started(); };
+  const running = processImages(mock.canvas, [first], { tool: 'convert' });
+  const timedOut = assert.rejects(running, (error) => error.code === 'TIMEOUT');
+  await exporting;
+  t.mock.timers.tick(20000);
+  await timedOut;
+  const retryState = await Promise.race([
+    processImages(mock.canvas, [second], { tool: 'convert' }).then(() => 'completed', (error) => error.code),
+    new Promise((resolve) => setImmediate(() => resolve('unlocked'))),
+  ]);
+  assert.equal(retryState, 'BUSY');
+  await assert.rejects(processWorkflow(mock.canvas, [second], [{}]), (error) => error.code === 'BUSY');
+  await assert.rejects(renderPixelatedPreview(mock.canvas, second, {}), (error) => error.code === 'BUSY');
+  complete({ tempFilePath: 'late.jpg' });
+  assert.ok(mock.removed.includes('late.jpg'));
+  global.wx.canvasToTempFilePath = originalExport;
+  const [result] = await processImages(mock.canvas, [second], { tool: 'convert' });
+  assert.equal(result.width, second.width);
+});
+
 test('watermark tiling remains bounded for very small font sizes', async () => {
   const mock = fakePlatform();
   await processImages(mock.canvas, [first], { tool: 'watermark', fontSize: 1, watermarkText: '.', watermarkPosition: 'tile' });

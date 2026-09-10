@@ -79,6 +79,54 @@ test('PNG clears JPEG-only target and rotation keeps locked dimensions consisten
   assert.equal(page.data.options.height, 600);
 });
 
+test('switching to pixelation clears the displayed JPEG target as well as its value', () => {
+  const { page } = pageWith();
+  page.data.targetIndex = 2;
+  page.data.options.targetKB = 500;
+  page.setTool('pixelate');
+  assert.equal(page.data.options.targetKB, 0);
+  assert.equal(page.data.targetIndex, 0);
+  page.setTool('compress');
+  assert.equal(page.data.targetLabels[page.data.targetIndex], '不限体积');
+});
+
+test('extreme aspect ratios never round a locked dimension to zero', () => {
+  const { page } = pageWith();
+  page.data.tool = 'resize';
+  page.data.active = { ...page.data.active, width: 1, height: 64000 };
+  page.changeOption({ currentTarget: { dataset: { key: 'width' } }, detail: { value: '1' } });
+  assert.equal(page.data.options.width, 1);
+  assert.equal(page.data.options.height, 4096);
+});
+
+test('late layout callbacks ignore removed images and unloaded pages', () => {
+  for (const unload of [false, true]) {
+    const { page, platform } = pageWith();
+    let callback;
+    platform.nextTick = (fn) => fn();
+    page.createSelectorQuery = () => ({ select() { return this; }, boundingClientRect(fn) { callback = fn; return this; }, exec() {} });
+    page.measureFrame();
+    if (unload) page._gone = true;
+    else page.data.active = null;
+    page.setData = () => assert.fail('a stale layout callback must not update the page');
+    assert.doesNotThrow(() => callback({ width: 300, height: 240 }));
+  }
+});
+
+test('saving or importing locks editing handlers and target selectors', () => {
+  for (const state of ['saving', 'importing', 'busy']) {
+    const { page } = pageWith();
+    page.data[state] = true;
+    const before = structuredClone(page.data);
+    page.switchTool({ currentTarget: { dataset: { id: 'crop' } } });
+    page.setTarget({ detail: { value: 2 } });
+    page.transform({ currentTarget: { dataset: { key: 'rotation' } } });
+    page.changeOption({ currentTarget: { dataset: { key: 'quality' } }, detail: { value: 20 } });
+    page.removeImage();
+    assert.deepEqual(page.data, before);
+  }
+});
+
 test('collage preview rectangles use the export layout including gaps', () => {
   const { page } = pageWith();
   page.data.tool = 'collage'; page.data.options.collageLayout = 'vertical';
@@ -104,6 +152,28 @@ test('compression that grows is reported truthfully, without a claimed reduction
   await page.process();
   assert.match(page.data.resultSummary, /增加 50%/);
   assert.equal(page.data.busy, false);
+});
+
+test('parameter changes clean generated files and unloading cleans retained results', async () => {
+  const output = { path: '/result.jpg', width: 1200, height: 800, size: 1000, format: 'jpg' };
+  const { page, calls } = pageWith({ processImages: async () => [output] });
+  await page.process();
+  page.updateOption('quality', 30);
+  assert.ok(calls.some((call) => call.deleted === output.path));
+  await page.process();
+  page.onUnload();
+  assert.equal(calls.filter((call) => call.deleted === output.path).length, 2);
+});
+
+test('a generated result reused as a source survives parameter edits until the source is removed', async () => {
+  const output = { path: '/result.jpg', width: 1200, height: 800, size: 1000, format: 'jpg' };
+  const { page, calls } = pageWith({ processImages: async () => [output], getImageInfo: async () => output });
+  await page.process();
+  await page.loadPaths([output.path]);
+  page.updateOption('quality', 30);
+  assert.ok(!calls.some((call) => call.deleted === output.path));
+  page.removeImage();
+  assert.ok(calls.some((call) => call.deleted === output.path));
 });
 
 test('import failure preserves existing selection and clears import lock', async () => {

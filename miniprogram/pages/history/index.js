@@ -19,11 +19,12 @@ Page({
   async refresh() {
     try {
       const entries = await listHistory();
+      if (this._gone) return;
       const bytes = entries.reduce((sum, entry) => sum + entry.size, 0);
       const totalSize = bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + ' MB' : Math.round(bytes / 1024) + ' KB';
       this.setData({ entries, totalSize });
-    } catch (error) { showFailure(error, '读取历史失败，请稍后重试'); }
-    finally { this.setData({ loading: false }); }
+    } catch (error) { if (!this._gone) showFailure(error, '读取历史失败，请稍后重试'); }
+    finally { if (!this._gone) this.setData({ loading: false }); }
   },
   preview(event) {
     wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.entries.map((entry) => entry.path) });
@@ -67,14 +68,14 @@ Page({
     wx.showModal({
       title: '删除这条记录？', content: '同时清理这份本地结果，已保存到相册的图片不受影响。', confirmText: '删除', confirmColor: '#c94e4e',
       success: async (result) => {
-        if (!result.confirm || this.data.busy) return;
+        if (!result.confirm || this.data.busy || this._gone) return;
         this.setData({ busy: true });
         try {
           await removeHistory(id);
           await this.refresh();
-          wx.showToast({ title: '已删除', icon: 'success' });
-        } catch (error) { showFailure(error, '删除失败，请重试'); }
-        finally { this.setData({ busy: false }); }
+          if (!this._gone) wx.showToast({ title: '已删除', icon: 'success' });
+        } catch (error) { if (!this._gone) showFailure(error, '删除失败，请重试'); }
+        finally { if (!this._gone) this.setData({ busy: false }); }
       },
     });
   },
@@ -83,14 +84,14 @@ Page({
     wx.showModal({
       title: '清空所有处理记录？', content: '将清理 ' + this.data.entries.length + ' 份本地结果，已保存到相册的图片不受影响。', confirmText: '清空', confirmColor: '#c94e4e',
       success: async (result) => {
-        if (!result.confirm || this.data.busy) return;
+        if (!result.confirm || this.data.busy || this._gone) return;
         this.setData({ busy: true });
         try {
           await clearHistory();
           await this.refresh();
-          wx.showToast({ title: '已清空', icon: 'success' });
-        } catch (error) { showFailure(error, '清空失败，请重试'); }
-        finally { this.setData({ busy: false }); }
+          if (!this._gone) wx.showToast({ title: '已清空', icon: 'success' });
+        } catch (error) { if (!this._gone) showFailure(error, '清空失败，请重试'); }
+        finally { if (!this._gone) this.setData({ busy: false }); }
       },
     });
   },
