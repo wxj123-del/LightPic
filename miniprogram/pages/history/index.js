@@ -1,15 +1,10 @@
 const { listHistory, removeHistory, clearHistory } = require('../../utils/history');
 const safety = require('../../utils/content-safety');
 const engine = require('../../utils/image-engine');
+const media = require('../../utils/media-access');
 
 function showFailure(error, fallback) {
   wx.showToast({ title: error.message || fallback, icon: 'none' });
-}
-
-function saveToAlbum(path) {
-  return new Promise((resolve, reject) => {
-    wx.saveImageToPhotosAlbum({ filePath: path, success: resolve, fail: reject });
-  });
 }
 
 Page({
@@ -45,20 +40,16 @@ Page({
         if (!this._gone) this.setData({ checkLabel: label });
       } });
       if (this._gone || this._checkSignal.aborted) return;
-      safety.assertApproved([image]);
       this.setData({ checking: false });
-      await saveToAlbum(path);
+      await media.saveImages([image], { isActive: () => !this._gone && !this._checkSignal.aborted, assertApproved: safety.assertApproved });
       if (this._gone) return;
       wx.showToast({ title: '已保存到相册', icon: 'success' });
     } catch (error) {
       if (this._gone) return;
       if (error.code === 'CANCELLED') return;
-      if (/auth deny|authorize|auth denied|permission|scope\.writePhotosAlbum/i.test(error.errMsg || '')) {
-        wx.showModal({
-          title: '需要相册权限', content: '开启相册权限后，可以将图片保存到手机相册。', confirmText: '去设置',
-          success: (result) => { if (result.confirm) wx.openSetting({}); },
-        });
-      } else if (!/cancel/i.test(error.errMsg || '')) this.setData({ checkError: error.message || '保存失败，请重试' });
+      this.setData({ checkError: error.message || '保存失败，请重试' }, () => {
+        if (!this._gone) wx.pageScrollTo({ selector: '.check-error', duration: 200 });
+      });
     } finally { if (!this._gone) this.setData({ busy: false, checking: false }); }
   },
   cancelCheck() { if (this._checkSignal) this._checkSignal.aborted = true; },

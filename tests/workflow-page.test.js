@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadMedia = require('./helpers/media-access');
 
 function setup(overrides = {}) {
   const values = new Map();
@@ -38,9 +39,10 @@ function setup(overrides = {}) {
     },
   };
   let definition;
+  const media = loadMedia(wx);
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/workflow/index'), 'utf8'), {
     Page: (page) => { definition = page; }, wx,
-    require: (name) => name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('content-safety') ? safety : {
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('content-safety') ? safety : {
       addHistory: async (outputs, mode) => { historyCalls.push({ outputs, mode }); return outputs; },
     },
   });

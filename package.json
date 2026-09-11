@@ -9,7 +9,9 @@
     "test:pixelate": "node scripts/wechat-pixelate-smoke.js",
     "test:workflow": "node scripts/wechat-workflow-smoke.js",
     "test:safety-ui": "node scripts/wechat-content-safety-smoke.js",
-    "test:release": "node scripts/wechat-release-smoke.js"
+    "test:release": "node scripts/wechat-release-smoke.js",
+    "test:server-deps": "node --test tests/server-dependencies.cjs",
+    "test:album-ui": "node scripts/wechat-album-smoke.js"
   },
   "devDependencies": {
     "lucide-static": "^0.468.0",

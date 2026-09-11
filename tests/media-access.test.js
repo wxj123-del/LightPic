@@ -1,0 +1,146 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const loadMedia = require('./helpers/media-access');
+
+function setup() {
+  const calls = [];
+  const state = { active: true, album: undefined, system: 'not determined' };
+  const wx = {
+    getSetting: (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': state.album } }),
+    getAppAuthorizeSetting: () => ({ albumAuthorized: state.system }),
+    showModal: (args) => { calls.push('prompt'); args.success({ confirm: true }); },
+    openSetting: (args) => { calls.push('mini-settings'); state.album = true; args.success({ authSetting: { 'scope.writePhotosAlbum': true } }); },
+    openAppAuthorizeSetting: (args) => { calls.push('system-settings'); state.system = 'authorized'; args.success({}); },
+    saveImageToPhotosAlbum: (args) => { calls.push(args.filePath); args.success({}); },
+    chooseMedia: (args) => args.success({ tempFiles: [{ tempFilePath: '/selected.jpg' }] }),
+  };
+  const media = loadMedia(wx);
+  const options = { isActive: () => state.active, assertApproved() {} };
+  return { media, wx, calls, state, options };
+}
+const images = [{ path: '/one.jpg' }, { path: '/two.jpg' }];
+
+test('first album save lets WeChat request permission; granted saves never open settings', async () => {
+  for (const granted of [undefined, true]) {
+    const f = setup(); f.state.album = granted;
+    assert.equal(await f.media.saveImages(images, f.options), 2);
+    assert.deepEqual(f.calls, ['/one.jpg', '/two.jpg']);
+  }
+});
+
+test('previous denial opens mini program settings and continues only after authorization', async () => {
+  const f = setup(); f.state.album = false;
+  await f.media.saveImages(images, f.options);
+  assert.deepEqual(f.calls, ['prompt', 'mini-settings', '/one.jpg', '/two.jpg']);
+});
+
+test('numeric WeChat permission denial is recoverable without an English error message', async () => {
+  const f = setup();
+  const save = f.wx.saveImageToPhotosAlbum;
+  f.wx.saveImageToPhotosAlbum = (args) => {
+    f.wx.saveImageToPhotosAlbum = save;
+    args.fail({ errno: 103 });
+  };
+  await f.media.saveImages(images, f.options);
+  assert.deepEqual(f.calls, ['prompt', 'mini-settings', '/one.jpg', '/two.jpg']);
+});
+
+test('combined privacy and album denial does not send a user to the wrong settings', async () => {
+  const f = setup();
+  f.wx.saveImageToPhotosAlbum = (args) => args.fail({ errno: 103 });
+  f.wx.getPrivacySetting = (args) => args.success({ needAuthorization: true });
+  await assert.rejects(f.media.saveImages(images, f.options), (error) => error.code === 'PRIVACY_DENIED');
+  assert.deepEqual(f.calls, []);
+});
+
+test('system denial opens WeChat system settings, including Android native permission failures', async () => {
+  for (const detected of [true, false]) {
+    const f = setup(); f.state.album = true;
+    if (detected) f.state.system = 'denied';
+    else {
+      const save = f.wx.saveImageToPhotosAlbum;
+      f.wx.saveImageToPhotosAlbum = (args) => {
+        f.wx.saveImageToPhotosAlbum = save;
+        args.fail({ errMsg: 'saveImageToPhotosAlbum:fail auth denied' });
+      };
+    }
+    await f.media.saveImages(images, f.options);
+    assert.deepEqual(f.calls, ['prompt', 'system-settings', '/one.jpg', '/two.jpg']);
+  }
+});
+
+test('first native denial recovers and retries only the unsaved image in a batch', async () => {
+  const f = setup(); let denied = false;
+  f.wx.saveImageToPhotosAlbum = (args) => {
+    if (args.filePath === '/two.jpg' && !denied) {
+      denied = true; f.state.album = false;
+      args.fail({ errMsg: 'saveImageToPhotosAlbum:fail auth deny' });
+    } else { f.calls.push(args.filePath); args.success({}); }
+  };
+  const saved = [];
+  await f.media.saveImages(images, { ...f.options, onSaved: (count) => saved.push(count) });
+  assert.deepEqual(f.calls, ['/one.jpg', 'prompt', 'mini-settings', '/two.jpg']);
+  assert.deepEqual(saved, [1, 2]);
+});
+
+test('denying settings, leaving scope disabled, or leaving system permission off never saves', async () => {
+  for (const kind of ['cancel', 'mini', 'system']) {
+    const f = setup(); f.state.album = false;
+    if (kind === 'cancel') f.wx.showModal = (args) => args.success({ confirm: false });
+    if (kind === 'mini') f.wx.openSetting = (args) => args.success({ authSetting: {} });
+    if (kind === 'system') {
+      f.state.album = true; f.state.system = 'denied';
+      f.wx.openAppAuthorizeSetting = (args) => args.success({});
+    }
+    await assert.rejects(f.media.saveImages(images, f.options), (error) => error.mediaAccess && /PERMISSION/.test(error.code));
+    assert.ok(!f.calls.includes('/one.jpg'));
+  }
+});
+
+test('privacy denial and undeclared privacy APIs are distinct and never open permission settings', async () => {
+  for (const [failure, code] of [
+    [{ errno: 104 }, 'PRIVACY_DENIED'],
+    [{ errMsg: 'saveImageToPhotosAlbum:fail privacy permission is not authorized' }, 'PRIVACY_DENIED'],
+    [{ errMsg: 'saveImageToPhotosAlbum:fail appid privacy api banned' }, 'PRIVACY_CONFIG'],
+  ]) {
+    const f = setup(); f.wx.saveImageToPhotosAlbum = (args) => args.fail(failure);
+    await assert.rejects(f.media.saveImages(images, f.options), (error) => error.code === code);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('leaving during a permission dialog prevents opening settings or saving', async () => {
+  const f = setup(); f.state.album = false;
+  f.wx.showModal = (args) => { f.state.active = false; args.success({ confirm: true }); };
+  await assert.rejects(f.media.saveImages(images, f.options), (error) => error.code === 'CANCELLED');
+  assert.deepEqual(f.calls, []);
+});
+
+test('approval expires during settings without writing an image', async () => {
+  const f = setup(); f.state.album = false; let valid = true;
+  const open = f.wx.openSetting;
+  f.wx.openSetting = (args) => { valid = false; open(args); };
+  f.options.assertApproved = () => { if (!valid) throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
+  await assert.rejects(f.media.saveImages(images, f.options), (error) => error.code === 'UNVERIFIED' && !error.mediaAccess);
+  assert.ok(!f.calls.includes('/one.jpg'));
+});
+
+test('album storage errors report partial progress without retry or extra permission prompts', async () => {
+  const f = setup(); let saved = 0;
+  f.wx.saveImageToPhotosAlbum = (args) => {
+    if (args.filePath === '/two.jpg') args.fail({ errMsg: 'saveImageToPhotosAlbum:fail disk full' });
+    else args.success({});
+  };
+  await assert.rejects(f.media.saveImages(images, { ...f.options, onSaved: (count) => { saved = count; } }), (error) => error.code === 'MEDIA_FAILED');
+  assert.equal(saved, 1);
+  assert.deepEqual(f.calls, []);
+});
+
+test('image selection retains normal paths and distinguishes cancellation, privacy, and permission errors', async () => {
+  const f = setup();
+  assert.deepEqual(Array.from(await f.media.chooseImages(1, f.options)), ['/selected.jpg']);
+  for (const [message, code] of [['chooseMedia:fail cancel', 'CANCELLED'], ['chooseMedia:fail privacy permission', 'PRIVACY_DENIED'], ['chooseMedia:fail auth denied', 'MEDIA_PERMISSION']]) {
+    f.wx.chooseMedia = (args) => args.fail({ errMsg: message });
+    await assert.rejects(f.media.chooseImages(1, f.options), (error) => error.code === code);
+  }
+});

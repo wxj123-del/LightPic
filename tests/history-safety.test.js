@@ -2,31 +2,35 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const loadMedia = require('./helpers/media-access');
 
 function setup(check) {
   const image = { path: '/history.jpg', width: 600, height: 400, size: 9000 };
   const calls = [];
+  const wx = {
+    getSetting: (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': true } }),
+    saveImageToPhotosAlbum: (args) => { calls.push('save'); args.success(); },
+    showToast() {},
+  };
+  const media = loadMedia(wx);
   let definition;
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/history/index'), 'utf8'), {
     Page: (page) => { definition = page; },
-    require: (name) => name.includes('content-safety') ? {
+    require: (name) => name.includes('media-access') ? media : name.includes('content-safety') ? {
       checkImages: async (...args) => { calls.push('check'); if (check) await check(...args); },
       assertApproved: () => calls.push('approved'),
     } : name.includes('image-engine') ? { getImageInfo: async () => image } : {},
-    wx: {
-      saveImageToPhotosAlbum: (args) => { calls.push('save'); args.success(); },
-      showToast() {},
-    },
+    wx,
   });
   const page = Object.assign({}, definition, { data: { ...structuredClone(definition.data), entries: [image] } });
   page.setData = function(values) { assert.ok(!this._gone, 'unloaded page must not receive UI updates'); Object.assign(this.data, values); };
-  return { page, calls, event: { currentTarget: { dataset: { path: image.path } } } };
+  return { page, calls, wx, event: { currentTarget: { dataset: { path: image.path } } } };
 }
 
 test('history save checks the real file before album access', async () => {
   const { page, calls, event } = setup();
   await page.save(event);
-  assert.deepEqual(calls, ['check', 'approved', 'save']);
+  assert.deepEqual(calls, ['check', 'approved', 'approved', 'save']);
   assert.equal(page.data.busy, false);
 });
 
@@ -48,4 +52,16 @@ test('leaving history during review aborts and does not save or update the page'
   assert.equal(signal.aborted, true);
   release(); await saving;
   assert.deepEqual(calls, ['check']);
+});
+
+test('history permission recovery saves after settings without losing the entry', async () => {
+  const { page, wx, calls, event } = setup();
+  wx.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': false } });
+  wx.showModal = (args) => args.success({ confirm: true });
+  wx.openSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': true } });
+  await page.save(event);
+  assert.equal(page.data.busy, false);
+  assert.equal(page.data.entries.length, 1);
+  assert.equal(calls.filter((call) => call === 'save').length, 1);
+  assert.equal(page.data.checkError, '');
 });

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const engine = require('../miniprogram/utils/image-engine');
 const geometry = require('../miniprogram/utils/geometry');
+const loadMedia = require('./helpers/media-access');
 
 function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   let definition;
@@ -20,6 +21,7 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     }),
   };
   const history = { addHistory: async (results) => { calls.push(results); return results; } };
+  const media = loadMedia(platform);
   const approved = new Set();
   const safetyCalls = { images: [], texts: [] };
   const fingerprint = (image) => [image.path, image.size, image.width, image.height].join('|');
@@ -35,7 +37,7 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
-    require: (name) => name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('content-safety') ? safety : name.includes('history') ? history : geometry,
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('content-safety') ? safety : name.includes('history') ? history : geometry,
     wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
@@ -426,4 +428,26 @@ test('cancelled output checks discard late results and expired results cannot sa
   await page.saveResults({ currentTarget: { dataset: {} } });
   assert.equal(page.data.results.length, 0);
   assert.match(page.data.error, /重新生成/);
+});
+
+test('album denial keeps editor outputs available and retry saves after authorization', async () => {
+  const output = { path: '/rendered.jpg', width: 400, height: 300, size: 1024, format: 'jpg' };
+  const { page, platform, calls } = pageWith({ processImages: async () => [output] });
+  await page.process();
+  platform.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': false } });
+  platform.openSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': true } });
+  platform.showModal = (args) => args.success({ confirm: false });
+  let saved = 0;
+  platform.saveImageToPhotosAlbum = (args) => { saved += 1; args.success({}); };
+  const event = { currentTarget: { dataset: {} } };
+  await page.saveResults(event);
+  assert.equal(page.data.saving, false);
+  assert.equal(page.data.results.length, 1);
+  assert.equal(saved, 0);
+  assert.ok(!calls.some((call) => call.deleted));
+  assert.match(page.data.error, /权限未开启/);
+  platform.showModal = (args) => args.success({ confirm: true });
+  await page.saveResults(event);
+  assert.equal(saved, 1);
+  assert.equal(page.data.error, '');
 });

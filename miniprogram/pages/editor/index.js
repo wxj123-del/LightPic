@@ -2,6 +2,7 @@ const engine = require('../../utils/image-engine');
 const history = require('../../utils/history');
 const geometry = require('../../utils/geometry');
 const safety = require('../../utils/content-safety');
+const media = require('../../utils/media-access');
 
 const TOOLS = [
   { id: 'compress', name: '压缩' }, { id: 'crop', name: '裁剪' },
@@ -103,9 +104,9 @@ Page({
     const count = this.data.canBatch ? 9 - this.data.images.length : 1;
     if (count <= 0) { wx.showToast({ title: '一次最多处理 9 张图片', icon: 'none' }); return; }
     try {
-      const res = await wxCall('chooseMedia', { count, mediaType: ['image'], sizeType: ['original'], sourceType: ['album', 'camera'] });
-      await this.loadPaths(res.tempFiles.map((f) => f.tempFilePath), this.data.canBatch);
-    } catch (err) { if (!/cancel/i.test(err.errMsg || err.message || '')) this.showError(err, '无法选择图片'); }
+      const paths = await media.chooseImages(count, { isActive: () => !this._gone });
+      await this.loadPaths(paths, this.data.canBatch);
+    } catch (err) { if (err.code !== 'CANCELLED') this.showError(err, '无法选择图片'); }
   },
   useDemo() { return this.loadPaths(['/images/sample.jpg']); },
   async loadPaths(paths, append = false) {
@@ -556,16 +557,6 @@ Page({
   previewResult(e) { const index = Number(e.currentTarget.dataset.index || 0); wx.previewImage({ current: this.data.results[index].path, urls: this.data.results.map((r) => r.path) }); },
   compareStart() { this.setData({ showOriginal: true }); },
   compareEnd() { this.setData({ showOriginal: false }); },
-  async ensureAlbum() {
-    const settings = await wxCall('getSetting');
-    if (settings.authSetting['scope.writePhotosAlbum'] === false) {
-      const res = await wxCall('showModal', { title: '需要相册权限', content: '开启相册权限后即可保存处理结果。', confirmText: '去设置' });
-      if (!res.confirm) return false;
-      const opened = await wxCall('openSetting');
-      return !!opened.authSetting['scope.writePhotosAlbum'];
-    }
-    return true;
-  },
   async saveResults(e) {
     if (this.data.saving || this.data.busy || this.data.importing || this._gone || !this.data.results.length) return;
     this.setData({ saving: true, error: '' });
@@ -573,17 +564,14 @@ Page({
     try {
       const index = e.currentTarget.dataset.index;
       const results = index === undefined ? this.data.results : [this.data.results[index]];
-      safety.assertApproved(results);
-      if (!(await this.ensureAlbum())) return;
-      if (this._gone) return;
-      for (const r of results) {
-        if (this._gone) break;
-        safety.assertApproved([r]);
-        await wxCall('saveImageToPhotosAlbum', { filePath: r.path }); saved++;
-      }
+      await media.saveImages(results, { isActive: () => !this._gone,
+        assertApproved: safety.assertApproved, onSaved: (count) => { saved = count; } });
       if (!this._gone) wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
     } catch (err) {
-      if (err && err.code && !this._gone) {
+      if (this._gone) return;
+      if (err && err.mediaAccess) {
+        if (err.code !== 'CANCELLED') this.showError(new Error(`已保存 ${saved} 张。${err.message}`));
+      } else if (err && err.code) {
         this.cleanupResults(this.data.results);
         this.setData({ results: [], resultSummary: '', error: (err.message || '结果需要重新检测') + '，请重新生成并检测' });
       } else this.showError(err, `已保存 ${saved} 张，其余未保存，请检查相册权限`);
@@ -598,7 +586,9 @@ Page({
   showError(err, fallback) {
     if (this._gone) return;
     const message = err.message || '';
-    this.setData({ error: /[\u4e00-\u9fff]/.test(message) ? message : fallback });
+    this.setData({ error: /[\u4e00-\u9fff]/.test(message) ? message : fallback }, () => {
+      if (!this._gone) wx.pageScrollTo({ selector: '.error-message', duration: 200 });
+    });
   },
   noop() {},
 });
