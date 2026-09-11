@@ -19,11 +19,7 @@ button.tool { display: flex; flex-direction: column; align-items: center; justif
 .rose { background: #fcf0ef; }
 .tool-name { font-size: 12px; font-weight: 500; white-space: nowrap; }
 .tool-pressed { background: #f2f5f3; }
-.workflow-section { padding: 12px 0 16px; border-top: 1px solid #edf0ee; border-bottom: 1px solid #edf0ee; }
-button.workflow-tool { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; font-size: 14px; }
-.workflow-icon { width: 24px; height: 24px; flex-shrink: 0; }
-.workflow-detail { margin-left: auto; font-size: 12px; color: #758078; }
-.recent-section { padding-top: 12px; }
+.recent-section { padding-top: 12px; border-top: 1px solid #edf0ee; }
 .recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding-top: 4px; }
 button.recent-item { width: 100%; min-width: 0; }
 .recent-preview { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 6px; overflow: hidden; background: #f0f3f1; }

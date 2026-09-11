@@ -14,15 +14,23 @@
         <view class="tool-icon {{item.color}}"><image src="/images/tools/{{item.id}}.svg" /></view>
         <text class="tool-name">{{item.name}}</text>
       </button>
+      <button class="tool workflow-tool" bindtap="openBeads" hover-class="tool-pressed" aria-label="拼豆图纸">
+        <view class="tool-icon amber"><image src="/images/tools/beads.svg" /></view>
+        <text class="tool-name">拼豆图纸</text>
+      </button>
+      <button class="tool workflow-tool portrait-entrance" bindtap="openPortrait" hover-class="tool-pressed" aria-label="人像抠图">
+        <view class="tool-icon rose"><image src="/images/tools/portrait.svg" /></view>
+        <text class="tool-name">人像抠图</text>
+      </button>
+      <button class="tool workflow-tool" data-mode="batch" bindtap="openWorkflow" hover-class="tool-pressed" aria-label="批量处理">
+        <view class="tool-icon green"><image src="/images/tools/batch.svg" /></view>
+        <text class="tool-name">批量处理</text>
+      </button>
+      <button class="tool workflow-tool" data-mode="variants" bindtap="openWorkflow" hover-class="tool-pressed" aria-label="一图多规格">
+        <view class="tool-icon blue"><image src="/images/tools/variants.svg" /></view>
+        <text class="tool-name">一图多规格</text>
+      </button>
     </view>
-  </view>
-
-  <view class="workflow-section">
-    <view class="section-heading"><text>更多工具</text></view>
-    <button class="workflow-tool" bindtap="openBeads" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/beads.svg" /><text>拼豆图纸</text><text class="workflow-detail">色号与用豆清单</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
-    <button class="workflow-tool portrait-entrance" bindtap="openPortrait" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/portrait.svg" /><text>人像抠图</text><text class="workflow-detail">换底色与修边</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
-    <button class="workflow-tool" data-mode="batch" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/batch.svg" /><text>批量处理</text><text class="workflow-detail">预设复用</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
-    <button class="workflow-tool" data-mode="variants" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/variants.svg" /><text>一图多规格</text><text class="workflow-detail">多种尺寸</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
   </view>
 
   <view class="recent-section">
