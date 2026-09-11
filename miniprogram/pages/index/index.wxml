@@ -1,7 +1,7 @@
 <view class="home-page">
   <view class="brand-row">
-    <image class="brand-logo" src="/images/logo.png" mode="aspectFit" aria-label="LightPic Logo" />
-    <view class="brand-name">LightPic<text>轻图</text></view>
+    <image class="brand-logo" src="/images/logo.png" mode="aspectFit" aria-label="LightPic Tool Logo" />
+    <view class="brand-name">LightPic Tool</view>
   </view>
 
   <view class="tools-section">

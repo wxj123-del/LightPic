@@ -7,7 +7,7 @@ const MAX_VARIANTS = 6;
 const DEFAULT_CONFIG = Object.freeze({
   resizeMode: 'longEdge', edge: 1600, width: 1080, height: 1080, fit: 'cover',
   format: 'jpg', quality: 85, targetKB: 0, background: '#ffffff',
-  watermarkEnabled: false, watermarkText: 'LightPic', fontSize: 32,
+  watermarkEnabled: false, watermarkText: 'LightPic Tool', fontSize: 32,
   color: '#ffffff', opacity: 50, watermarkPosition: 'bottomRight', angle: -30,
 });
 

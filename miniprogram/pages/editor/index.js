@@ -93,7 +93,7 @@ Page({
     this.setData({ tool, options, targetIndex: Math.max(0, [0, 200, 500, 1024, 2048].indexOf(options.targetKB)), sizePresetIndex: 0,
       results: [], error: '', imageTransform: '', ratioIndex: 0, pixelPreviewReady: false, pixelOriginal: false,
       canBatch: !['crop', 'grid'].includes(tool), swapIndex: -1 });
-    wx.setNavigationBarTitle({ title: `${TOOLS.find((t) => t.id === tool).name} · LightPic` });
+    wx.setNavigationBarTitle({ title: `${TOOLS.find((t) => t.id === tool).name} · LightPic Tool` });
     this.measureFrame(true);
     this.updateCollage();
     this.schedulePixelPreview();

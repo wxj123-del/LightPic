@@ -6,7 +6,7 @@ const DEFAULT_OPTIONS = {
   rotation: 0, flipX: false, flipY: false,
   pixelSize: 24,
   gridRows: 3, gridCols: 3,
-  watermarkText: 'LightPic', fontSize: 32, color: '#ffffff', opacity: 50,
+  watermarkText: 'LightPic Tool', fontSize: 32, color: '#ffffff', opacity: 50,
   angle: -30, watermarkPosition: 'bottomRight',
   collageLayout: 'grid', columns: 2, gap: 12, background: '#ffffff',
 };
@@ -14,7 +14,7 @@ const DEFAULT_OPTIONS = {
 const WORKFLOW_DEFAULTS = {
   resizeMode: 'longEdge', edge: 1600, width: 1080, height: 1080, fit: 'cover',
   format: 'jpg', quality: 85, targetKB: 0, background: '#ffffff',
-  watermarkEnabled: false, watermarkText: 'LightPic', fontSize: 32,
+  watermarkEnabled: false, watermarkText: 'LightPic Tool', fontSize: 32,
   color: '#ffffff', opacity: 50, watermarkPosition: 'bottomRight', angle: -30,
 };
 

@@ -45,7 +45,7 @@
     "disableSWC": true
   },
   "appid": "wx92141185bc34c7b2",
-  "projectname": "LightPic",
+  "projectname": "LightPic Tool",
   "libVersion": "3.17.3",
   "cloudfunctionTemplateRoot": "cloudfunctionTemplate/",
   "condition": {

@@ -9,7 +9,7 @@
     "backgroundColor": "#f5f6f7",
     "backgroundTextStyle": "dark",
     "navigationBarBackgroundColor": "#ffffff",
-    "navigationBarTitleText": "LightPic 轻图",
+    "navigationBarTitleText": "LightPic Tool",
     "navigationBarTextStyle": "black"
   },
   "permission": {

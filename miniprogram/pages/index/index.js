@@ -31,6 +31,6 @@ Page({
     wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.recent.map((entry) => entry.path) });
   },
   onShareAppMessage() {
-    return { title: 'LightPic 轻图 · 图片处理工具', path: '/pages/index/index' };
+    return { title: 'LightPic Tool · 图片处理工具', path: '/pages/index/index' };
   },
 });

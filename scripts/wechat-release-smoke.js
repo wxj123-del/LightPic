@@ -95,7 +95,7 @@ async function main() {
   const home = await app.reLaunch('/pages/index/index');
   await until(async () => !!await home.$('.brand-logo'), 'home logo');
   const logo = await app.evaluate(() => new Promise((resolve, reject) => wx.getImageInfo({ src: '/images/logo.png', success: resolve, fail: reject })));
-  assert.equal(logo.width, 72); assert.equal(logo.height, 72);
+  assert.equal(logo.width, 256); assert.equal(logo.height, 256);
   assert.equal((await home.$$('.tool')).length, 8);
   await app.screenshot({ path: path.join(output, `home-${system.windowWidth}.png`) });
   for (const tool of ['compress', 'crop', 'resize', 'convert', 'watermark', 'collage', 'grid', 'pixelate']) {
