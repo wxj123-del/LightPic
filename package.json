@@ -13,11 +13,13 @@
     "test:server-deps": "node --test tests/server-dependencies.cjs",
     "test:album-ui": "node scripts/wechat-album-smoke.js",
     "test:share-ui": "node scripts/wechat-share-smoke.js",
+    "test:beads": "node scripts/wechat-beads-smoke.js",
     "check:cloud": "node scripts/wechat-cloud-check.js"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^0.1.80",
     "lucide-static": "^0.468.0",
     "miniprogram-automator": "^0.12.0",
-    "@napi-rs/canvas": "^0.1.80"
+    "quantize": "1.0.2"
   }
 }

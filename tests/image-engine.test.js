@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const geometry = require('../miniprogram/utils/geometry');
-const { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
+const { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview, sampleImagePixels, renderCanvasImage } = require('../miniprogram/utils/image-engine');
 
 function fakePlatform(sizeFunction) {
   const operations = [];
@@ -54,6 +54,28 @@ function fakePlatform(sizeFunction) {
 
 const first = { path: 'first.jpg', width: 1001, height: 1000, size: 1500000, name: 'first.jpg', id: 'first' };
 const second = { path: 'second.jpg', width: 800, height: 1200, size: 1500000, name: 'second.jpg', id: 'second' };
+
+test('bead sampling is bounded, preserves transparent pixel data and respects cancellation', async () => {
+  const { canvas, exports } = fakePlatform();
+  const pixels = await sampleImagePixels(canvas, first, { width: 78, height: 96 });
+  assert.equal(pixels.length, 78 * 96 * 4); assert.equal(exports.length, 0);
+  assert.deepEqual([canvas.width, canvas.height], [78, 96]);
+  await assert.rejects(sampleImagePixels(canvas, first, { width: 161, height: 1 }), /采样尺寸/);
+  await assert.rejects(sampleImagePixels(canvas, first, { width: 1, height: 1 }, { aborted: true }), { code: 'CANCELLED' });
+});
+
+test('chart rendering reuses native export locks and cancellation cleanup', async () => {
+  const { canvas, removed } = fakePlatform(); let pending;
+  wx.canvasToTempFilePath = (options) => { pending = options; };
+  const signal = { aborted: false };
+  const running = renderCanvasImage(canvas, { width: 800, height: 600 }, (ctx) => ctx.fillText('H7', 10, 10), signal);
+  await assert.rejects(sampleImagePixels(canvas, first, { width: 10, height: 10 }), { code: 'BUSY' });
+  await assert.rejects(renderCanvasImage(canvas, { width: 800, height: 600 }, () => {}), { code: 'BUSY' });
+  signal.aborted = true; pending.success({ tempFilePath: '/cancelled-chart.png' });
+  await assert.rejects(running, { code: 'CANCELLED' });
+  assert.deepEqual(removed, ['/cancelled-chart.png']);
+  await assert.rejects(renderCanvasImage(canvas, { width: 4096, height: 4096 }, () => {}), /尺寸限制/);
+});
 
 test('odd-sized grid covers every source pixel exactly once', () => {
   const rects = geometry.gridRects(1001, 1000, 3, 3);

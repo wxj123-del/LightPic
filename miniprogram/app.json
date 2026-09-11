@@ -3,7 +3,8 @@
     "pages/index/index",
     "pages/editor/index",
     "pages/workflow/index",
-    "pages/history/index"
+    "pages/history/index",
+    "pages/beads/index"
   ],
   "window": {
     "backgroundColor": "#f5f6f7",

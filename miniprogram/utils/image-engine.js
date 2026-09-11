@@ -630,4 +630,34 @@ async function processWorkflow(canvas, images, variants, onProgress, runtimeOpti
   }
 }
 
-module.exports = { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview };
+async function sampleImagePixels(canvas, source, dimensions, signal) {
+  validateCanvas(canvas); validateSource(source); checkCancelled(signal);
+  if (!Number.isInteger(dimensions.width) || !Number.isInteger(dimensions.height) ||
+    dimensions.width < 1 || dimensions.height < 1 || dimensions.width > 160 || dimensions.height > 160) {
+    throw createError('采样尺寸须在 1 至 160 格之间');
+  }
+  activeCanvases.add(canvas);
+  try {
+    const image = await loadImage(canvas, source.path, signal);
+    checkCancelled(signal);
+    const context = setupCanvas(canvas, dimensions, { format: 'png' });
+    context.drawImage(image, 0, 0, dimensions.width, dimensions.height);
+    return context.getImageData(0, 0, dimensions.width, dimensions.height).data;
+  } finally { activeCanvases.delete(canvas); }
+}
+
+async function renderCanvasImage(canvas, dimensions, draw, signal) {
+  validateCanvas(canvas); checkCancelled(signal);
+  if (!Number.isInteger(dimensions.width) || !Number.isInteger(dimensions.height) ||
+    dimensions.width < 1 || dimensions.height < 1 || dimensions.width > 4096 || dimensions.height > 4096 ||
+    dimensions.width * dimensions.height > 12000000) throw createError('图纸超过导出尺寸限制');
+  activeCanvases.add(canvas);
+  try {
+    const context = setupCanvas(canvas, dimensions, { format: 'png', background: '#ffffff' }, true);
+    draw(context);
+    return await exportCanvas(canvas, { format: 'png', signal }, 1);
+  } finally { activeCanvases.delete(canvas); }
+}
+
+module.exports = { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview,
+  sampleImagePixels, renderCanvasImage };
