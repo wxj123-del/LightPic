@@ -3,7 +3,15 @@
   "version": "2.0.0",
   "description": "图片内容安全检测云函数",
   "main": "index.js",
+  "engines": { "node": ">=18", "npm": ">=9" },
   "dependencies": {
-    "wx-server-sdk": "4.0.2"
+    "wx-server-sdk": "4.0.2",
+    "lodash.set": "file:vendor/lodash-set",
+    "lodash.unset": "file:vendor/lodash-unset"
+  },
+  "overrides": {
+    "@cloudbase/node-sdk": { "axios": "0.33.0" },
+    "lodash.set": "$lodash.set",
+    "lodash.unset": "$lodash.unset"
   }
 }
