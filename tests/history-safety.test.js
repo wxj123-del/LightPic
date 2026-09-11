@@ -34,6 +34,15 @@ test('history save checks the real file before album access', async () => {
   assert.equal(page.data.busy, false);
 });
 
+test('history shares the checked file without saving and keeps the entry after cancellation', async () => {
+  const { page, wx, calls, event } = setup();
+  wx.showShareImageMenu = (args) => { calls.push(args.path); args.fail({ errMsg: 'showShareImageMenu:fail cancel' }); };
+  await page.share(event);
+  assert.deepEqual(calls, ['check', 'approved', '/history.jpg']);
+  assert.equal(page.data.entries.length, 1); assert.equal(page.data.busy, false);
+  assert.equal(page.data.checkError, '');
+});
+
 test('history rejection keeps the album untouched and shows a persistent error', async () => {
   const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容未通过文件检查'), { code: 'REJECTED' }); });
   await page.save(event);

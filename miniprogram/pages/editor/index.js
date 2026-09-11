@@ -36,7 +36,7 @@ Page({
     layouts: [{ id: 'grid', label: '网格' }, { id: 'horizontal', label: '横向' }, { id: 'vertical', label: '纵向' }],
     gridPresets: [{ rows: 3, cols: 3, label: '九宫格' }, { rows: 2, cols: 2, label: '四宫格' }, { rows: 1, cols: 3, label: '横三格' }, { rows: 3, cols: 1, label: '竖三格' }],
     targetLabels: ['不限体积', '200 KB', '500 KB', '1 MB', '2 MB'], targetIndex: 0,
-    results: [], busy: false, saving: false, progress: 0, progressLabel: '',
+    results: [], busy: false, saving: false, sharing: false, progress: 0, progressLabel: '',
     error: '', resultSummary: '', showOriginal: false, canBatch: true, swapIndex: -1,
     collageStyle: '', collageCells: [], importing: false,
     importStatus: '', importProgress: 0, importLabel: '', importError: '', importCanRetry: false,
@@ -70,11 +70,11 @@ Page({
     this._pendingImport = null;
     this.cancelPixelPreview();
     this.removePixelPreview(this._pixelPreviewPath);
-    if (!this.data.busy && !this.data.saving) this.clearResults([]);
+    if (!this.data.busy && !(this.data.saving || this.data.sharing)) this.clearResults([]);
     if (!this.data.busy && !this._pixelRendering) this.cleanupWorkingCopies();
   },
   onResize() { this.measureFrame(); },
-  locked() { return this.data.busy || this.data.importing || this.data.saving || this._gone; },
+  locked() { return this.data.busy || this.data.importing || (this.data.saving || this.data.sharing) || this._gone; },
   clearResults(keepImages = this.data.images) {
     const keepPaths = new Set((keepImages || []).map((image) => image.path));
     const outputs = Array.from(new Map((this._retainedOutputs || []).concat(this.data.results).map((result) => [result.path, result])).values());
@@ -100,7 +100,7 @@ Page({
   },
   switchTool(e) { if (!this.locked()) this.setTool(e.currentTarget.dataset.id); },
   async chooseImages() {
-    if (this.data.busy || this.data.importing || this.data.saving || this._gone) return;
+    if (this.data.busy || this.data.importing || (this.data.saving || this.data.sharing) || this._gone) return;
     const count = this.data.canBatch ? 9 - this.data.images.length : 1;
     if (count <= 0) { wx.showToast({ title: '一次最多处理 9 张图片', icon: 'none' }); return; }
     try {
@@ -110,12 +110,12 @@ Page({
   },
   useDemo() { return this.loadPaths(['/images/sample.jpg']); },
   async loadPaths(paths, append = false) {
-    if (this.data.busy || this.data.importing || this.data.saving || this._gone) return;
+    if (this.data.busy || this.data.importing || (this.data.saving || this.data.sharing) || this._gone) return;
     this._pendingImport = { paths: Array.isArray(paths) ? paths.slice() : paths, append };
     return this.checkPendingImages();
   },
   async checkPendingImages() {
-    if (this.data.busy || this.data.importing || this.data.saving || this._gone || !this._pendingImport) return;
+    if (this.data.busy || this.data.importing || (this.data.saving || this.data.sharing) || this._gone || !this._pendingImport) return;
     const pending = this._pendingImport;
     const signal = this._importSignal = { aborted: false };
     const checkActive = () => {
@@ -480,7 +480,7 @@ Page({
     this.setTool(this.data.tool);
   },
   async process() {
-    if (this.data.busy || this.data.importing || this.data.saving || this._gone || !this.data.images.length) return;
+    if (this.data.busy || this.data.importing || (this.data.saving || this.data.sharing) || this._gone || !this.data.images.length) return;
     if (this.data.tool === 'collage' && this.data.images.length < 2) { wx.showToast({ title: '请至少选择 2 张图片', icon: 'none' }); return; }
     if (this.data.tool === 'watermark' && !this.data.options.watermarkText.trim()) { this.setData({ error: '请填写水印文字' }); return; }
     const tool = this.data.tool;
@@ -557,8 +557,22 @@ Page({
   previewResult(e) { const index = Number(e.currentTarget.dataset.index || 0); wx.previewImage({ current: this.data.results[index].path, urls: this.data.results.map((r) => r.path) }); },
   compareStart() { this.setData({ showOriginal: true }); },
   compareEnd() { this.setData({ showOriginal: false }); },
+  async shareResult(e) {
+    if (this.locked()) return;
+    const result = this.data.results[Number(e.currentTarget.dataset.index)];
+    if (!result) return;
+    this.setData({ sharing: true, error: '' });
+    try {
+      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady });
+    } catch (error) {
+      if (error.code !== 'CANCELLED') this.showError(error, '无法分享图片，请重试');
+    } finally {
+      if (!this._gone) this.setData({ sharing: false });
+      else this.clearResults([]);
+    }
+  },
   async saveResults(e) {
-    if (this.data.saving || this.data.busy || this.data.importing || this._gone || !this.data.results.length) return;
+    if ((this.data.saving || this.data.sharing) || this.data.busy || this.data.importing || this._gone || !this.data.results.length) return;
     this.setData({ saving: true, error: '' });
     let saved = 0;
     try {

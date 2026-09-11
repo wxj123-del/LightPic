@@ -28,7 +28,7 @@ Page({
     mode: 'batch', images: [], activeIndex: 0, presets: [], presetIndex: 0, presetName: '', customPreset: false, dirty: false,
     config: clone(store.DEFAULT_CONFIG), variants: [], variantViews: [], selectedCount: 0, outputCount: 0,
     draft: null, draftIndex: -1, draftError: '', error: '', results: [], resultSummary: '',
-    busy: false, importing: false, saving: false, progress: 0, progressLabel: '',
+    busy: false, importing: false, saving: false, sharing: false, progress: 0, progressLabel: '',
     importStatus: '', importProgress: 0, importLabel: '', importError: '', importCanRetry: false,
     colors: ['#ffffff', '#202522', '#e05252', '#f2bd49', '#137d68', '#457bd5'],
     positionNames: ['右下角', '居中', '平铺'], positionIds: POSITIONS,
@@ -57,9 +57,9 @@ Page({
     if (this._signal) this._signal.aborted = true;
     if (this._importSignal) this._importSignal.aborted = true;
     this._pendingImport = null;
-    if (!this.data.busy && !this.data.saving) this.cleanupResults(this.data.results);
+    if (!this.data.busy && !(this.data.saving || this.data.sharing)) this.cleanupResults(this.data.results);
   },
-  locked() { return this.data.busy || this.data.importing || this.data.saving; },
+  locked() { return this.data.busy || this.data.importing || (this.data.saving || this.data.sharing); },
   updateCounts() {
     const selectedCount = this.data.variants.filter((item) => item.selected).length;
     const variantViews = this.data.variants.map((item) => {
@@ -321,6 +321,20 @@ Page({
   },
   cancelProcess() { if (this._signal) this._signal.aborted = true; this.setData({ progressLabel: '正在取消' }); },
   previewResult(e) { wx.previewImage({ current: this.data.results[Number(e.currentTarget.dataset.index)].path, urls: this.data.results.map((item) => item.path) }); },
+  async shareResult(e) {
+    if (this.locked() || this._gone) return;
+    const result = this.data.results[Number(e.currentTarget.dataset.index)];
+    if (!result) return;
+    this.setData({ sharing: true, error: '' });
+    try {
+      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady });
+    } catch (error) {
+      if (error.code !== 'CANCELLED') this.showError(error, '无法分享图片，请重试');
+    } finally {
+      if (!this._gone) this.setData({ sharing: false });
+      else this.cleanupResults(this.data.results);
+    }
+  },
   async saveResults(e) {
     if (this.locked() || !this.data.results.length) return;
     this.setData({ saving: true, error: '' });

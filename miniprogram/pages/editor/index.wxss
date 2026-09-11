@@ -92,6 +92,8 @@ button.compare { position: absolute; bottom: 10px; left: 50%; transform: transla
 .result-actions button { display: flex; justify-content: center; align-items: center; gap: 5px; font-size: 11px; padding: 7px 5px; flex: 1; }
 .result-actions button:last-child { flex: 0; min-width: 36px; }
 .result-actions image { width: 16px; height: 16px; }
+button.share-result { width: 100%; min-height: 38px; padding: 8px 6px; border-top: 1px solid #e5ebe7; border-radius: 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #137d68; font-size: 12px; }
+.share-result image { width: 16px; height: 16px; flex-shrink: 0; }
 .warning { display: block; font-size: 11px; color: #9a5c2c; margin: 4px 10px 8px; }
 .error-message { display: flex; align-items: flex-start; padding: 12px; background: #fff0e8; color: #974d27; border-radius: 6px; margin: 16px 0 0; gap: 8px; font-size: 12px; }
 .error-message image { width: 18px; height: 18px; flex-shrink: 0; }

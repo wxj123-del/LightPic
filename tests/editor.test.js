@@ -55,6 +55,23 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   return { page, calls, platform, safety, safetyCalls, approved };
 }
 
+test('editor shares the selected result, locks edits and preserves images when sharing is cancelled', async () => {
+  const { page, platform, safety, calls } = pageWith();
+  const result = { ...page.data.active, path: '/output.png' };
+  page.data.results = [result]; await safety.checkImages([result]);
+  let menu;
+  platform.showShareImageMenu = (args) => { menu = args; };
+  const event = { currentTarget: { dataset: { index: 0 } } };
+  const sharing = page.shareResult(event);
+  assert.equal(page.data.sharing, true); assert.equal(menu.path, result.path);
+  page.updateOption('quality', 20); await page.saveResults(event);
+  assert.notEqual(page.data.options.quality, 20);
+  assert.equal(page.data.results.length, 1);
+  menu.fail({ errMsg: 'showShareImageMenu:fail cancel' }); await sharing;
+  assert.equal(page.data.sharing, false); assert.equal(page.data.error, '');
+  assert.equal(page.data.results.length, 1); assert.deepEqual(calls, []);
+});
+
 test('crop preset and drag preserve ratio and clamp within source edges', () => {
   const { page } = pageWith();
   page.setRatio({ currentTarget: { dataset: { index: 1 } } });

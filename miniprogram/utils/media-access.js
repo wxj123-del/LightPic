@@ -134,4 +134,20 @@ async function chooseImages(count, options = {}) {
   }
 }
 
-module.exports = { saveImages, chooseImages };
+async function shareImage(image, options = {}) {
+  active(options);
+  options.assertReady([image]);
+  if (typeof wx.showShareImageMenu !== 'function'
+    || (typeof wx.canIUse === 'function' && !wx.canIUse('showShareImageMenu'))) {
+    throw failure('SHARE_UNSUPPORTED', '当前微信不支持图片分享，请升级微信，或保存到相册后在聊天中发送');
+  }
+  try {
+    await call('showShareImageMenu', { path: image.path, needShowEntrance: true, entrancePath: 'pages/index/index' });
+    // A successful callback only confirms the menu opened, not that a friend received the image.
+  } catch (error) {
+    if (/cancel/i.test(error && (error.errMsg || error.message) || '')) throw failure('CANCELLED', '已取消分享');
+    throw failure('SHARE_FAILED', '无法打开图片分享，请重试或保存到相册后发送');
+  }
+}
+
+module.exports = { saveImages, chooseImages, shareImage };

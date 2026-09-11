@@ -61,6 +61,20 @@ function setup(overrides = {}) {
 
 const option = (key, value, scope = 'config') => ({ currentTarget: { dataset: { key, scope } }, detail: { value } });
 
+test('workflow shares an individual result and defers file cleanup until the menu callback on exit', async () => {
+  const { page, wx, result, safety, removed } = setup();
+  const second = { ...result, path: '/second.png' };
+  page.data.results = [result, second]; await safety.checkImages(page.data.results);
+  let menu;
+  wx.showShareImageMenu = (args) => { menu = args; };
+  const event = { currentTarget: { dataset: { index: 1 } } };
+  const sharing = page.shareResult(event);
+  assert.equal(menu.path, second.path); assert.equal(page.locked(), true);
+  page.onUnload(); assert.deepEqual(removed, []);
+  menu.success({}); await sharing;
+  assert.deepEqual(removed, [result.path, second.path]);
+});
+
 test('workflow presets save edited parameters, restore independently, and never overwrite builtins', async () => {
   const { page, store, wx } = setup();
   page.changeConfig(option('edge', '900'));

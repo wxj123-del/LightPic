@@ -12,7 +12,7 @@
         <view class="entry-top"><text class="entry-title">{{item.label}}</text><text class="format-tag">{{item.format}}</text></view>
         <view class="entry-meta"><text wx:if="{{item.width && item.height}}">{{item.width}} × {{item.height}}<text class="meta-separator">·</text></text><text>{{item.sizeText}}</text></view>
         <view class="entry-date">{{item.dateText}}</view>
-        <view class="entry-actions"><button class="edit-button" data-path="{{item.path}}" bindtap="edit" disabled="{{busy}}">继续编辑<image src="/images/ui/arrow-right.svg" /></button><view class="icon-actions"><button class="action-icon" data-path="{{item.path}}" bindtap="save" disabled="{{busy}}" aria-label="保存到相册"><image src="/images/ui/download.svg" /></button><button class="action-icon delete-icon" data-id="{{item.id}}" bindtap="remove" disabled="{{busy}}" aria-label="删除记录"><image src="/images/ui/trash.svg" /></button></view></view>
+        <view class="entry-actions"><button class="edit-button" data-path="{{item.path}}" bindtap="edit" disabled="{{busy}}">继续编辑<image src="/images/ui/arrow-right.svg" /></button><view class="icon-actions"><button class="action-icon" data-path="{{item.path}}" bindtap="share" disabled="{{busy}}" aria-label="分享给好友"><image src="/images/ui/share-2.svg" /></button><button class="action-icon" data-path="{{item.path}}" bindtap="save" disabled="{{busy}}" aria-label="保存到相册"><image src="/images/ui/download.svg" /></button><button class="action-icon delete-icon" data-id="{{item.id}}" bindtap="remove" disabled="{{busy}}" aria-label="删除记录"><image src="/images/ui/trash.svg" /></button></view></view>
       </view>
     </view>
     <view class="list-end">历史记录保存在当前设备</view>

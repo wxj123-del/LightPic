@@ -12,6 +12,7 @@
     "test:release": "node scripts/wechat-release-smoke.js",
     "test:server-deps": "node --test tests/server-dependencies.cjs",
     "test:album-ui": "node scripts/wechat-album-smoke.js",
+    "test:share-ui": "node scripts/wechat-share-smoke.js",
     "check:cloud": "node scripts/wechat-cloud-check.js"
   },
   "devDependencies": {

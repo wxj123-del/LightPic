@@ -28,8 +28,10 @@ Page({
     if (this.data.busy) return;
     wx.navigateTo({ url: '/pages/editor/index?tool=compress&path=' + encodeURIComponent(event.currentTarget.dataset.path) });
   },
-  async save(event) {
-    if (this.data.busy) return;
+  save(event) { return this.useImage(event, 'save'); },
+  share(event) { return this.useImage(event, 'share'); },
+  async useImage(event, action) {
+    if (this.data.busy || this._gone) return;
     this._checkSignal = { aborted: false };
     this.setData({ busy: true, checking: true, checkLabel: '正在检查图片', checkError: '' });
     try {
@@ -41,13 +43,16 @@ Page({
       } });
       if (this._gone || this._checkSignal.aborted) return;
       this.setData({ checking: false });
-      await media.saveImages([image], { isActive: () => !this._gone && !this._checkSignal.aborted, assertReady: imageCheck.assertReady });
-      if (this._gone) return;
-      wx.showToast({ title: '已保存到相册', icon: 'success' });
+      const options = { isActive: () => !this._gone && !this._checkSignal.aborted, assertReady: imageCheck.assertReady };
+      if (action === 'share') await media.shareImage(image, options);
+      else {
+        await media.saveImages([image], options);
+        if (!this._gone) wx.showToast({ title: '已保存到相册', icon: 'success' });
+      }
     } catch (error) {
       if (this._gone) return;
       if (error.code === 'CANCELLED') return;
-      this.setData({ checkError: error.message || '保存失败，请重试' }, () => {
+      this.setData({ checkError: error.message || (action === 'share' ? '分享失败，请重试' : '保存失败，请重试') }, () => {
         if (!this._gone) wx.pageScrollTo({ selector: '.check-error', duration: 200 });
       });
     } finally { if (!this._gone) this.setData({ busy: false, checking: false }); }

@@ -20,6 +20,38 @@ function setup() {
 }
 const images = [{ path: '/one.jpg' }, { path: '/two.jpg' }];
 
+test('image sharing opens the native menu with the local file and never needs album permission', async () => {
+  const f = setup(); f.state.album = false; f.state.system = 'denied';
+  let shared;
+  f.wx.showShareImageMenu = (args) => { shared = args; args.success({}); };
+  await f.media.shareImage(images[1], f.options);
+  assert.equal(shared.path, '/two.jpg');
+  assert.equal(shared.entrancePath, 'pages/index/index');
+  assert.equal(shared.needShowEntrance, true);
+  assert.deepEqual(f.calls, []);
+});
+
+test('share cancellation, unsupported clients and native failures have distinct outcomes', async () => {
+  const f = setup();
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'SHARE_UNSUPPORTED' });
+  for (const [message, code] of [['showShareImageMenu:fail cancel', 'CANCELLED'], ['file does not exist', 'SHARE_FAILED']]) {
+    f.wx.showShareImageMenu = (args) => args.fail({ errMsg: message });
+    await assert.rejects(f.media.shareImage(images[0], f.options), { code });
+  }
+  f.wx.canIUse = () => false;
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'SHARE_UNSUPPORTED' });
+  assert.deepEqual(f.calls, []);
+});
+
+test('unavailable results and inactive pages never open a share menu', async () => {
+  const f = setup(); let calls = 0;
+  f.wx.showShareImageMenu = () => { calls += 1; };
+  await assert.rejects(f.media.shareImage(images[0], { ...f.options, assertReady() { throw new Error('File unavailable'); } }), /File unavailable/);
+  f.state.active = false;
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'CANCELLED' });
+  assert.equal(calls, 0);
+});
+
 test('first album save lets WeChat request permission; granted saves never open settings', async () => {
   for (const granted of [undefined, true]) {
     const f = setup(); f.state.album = granted;

@@ -39,15 +39,15 @@
 </template>
 
 <view class="workflow-nav">
-  <view class="segments"><button data-mode="batch" class="{{mode === 'batch' ? 'selected' : ''}}" bindtap="switchMode" disabled="{{busy || importing || saving}}">批量处理预设</button><button data-mode="variants" class="{{mode === 'variants' ? 'selected' : ''}}" bindtap="switchMode" disabled="{{busy || importing || saving}}">一图多规格</button></view>
-  <button class="icon-button" aria-label="处理历史" bindtap="openHistory" disabled="{{busy || importing || saving}}"><image src="/images/ui/clock.svg" /></button>
+  <view class="segments"><button data-mode="batch" class="{{mode === 'batch' ? 'selected' : ''}}" bindtap="switchMode" disabled="{{busy || importing || saving || sharing}}">批量处理预设</button><button data-mode="variants" class="{{mode === 'variants' ? 'selected' : ''}}" bindtap="switchMode" disabled="{{busy || importing || saving || sharing}}">一图多规格</button></view>
+  <button class="icon-button" aria-label="处理历史" bindtap="openHistory" disabled="{{busy || importing || saving || sharing}}"><image src="/images/ui/clock.svg" /></button>
 </view>
 <view class="workflow-body">
-  <view class="section-heading"><text>原图<text class="count-label">{{images.length}} / 9</text></text><button class="text-button" bindtap="chooseImages" disabled="{{busy || importing || saving || images.length >= 9}}"><image src="/images/ui/plus.svg" />{{images.length ? '添加图片' : '选择图片'}}</button></view>
+  <view class="section-heading"><text>原图<text class="count-label">{{images.length}} / 9</text></text><button class="text-button" bindtap="chooseImages" disabled="{{busy || importing || saving || images.length >= 9 || sharing}}"><image src="/images/ui/plus.svg" />{{images.length ? '添加图片' : '选择图片'}}</button></view>
   <view wx:if="{{importStatus}}" class="safety-status {{importStatus === 'failed' ? 'safety-failed' : ''}}">
     <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#137d68" /></view>
     <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检查</button>
-    <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving}}">重新检查</button>
+    <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving || sharing}}">重新检查</button>
   </view>
   <view wx:if="{{!images.length}}" class="workflow-empty">
     <image src="/images/sample.jpg" mode="aspectFill" />
@@ -55,25 +55,25 @@
   </view>
   <scroll-view wx:else class="source-strip" scroll-x show-scrollbar="{{false}}"><view class="source-track">
     <view wx:for="{{images}}" wx:key="id" class="source-item {{activeIndex === index ? 'source-active' : ''}}">
-      <button class="source-photo-button" data-index="{{index}}" bindtap="selectImage" bindlongpress="previewSource" disabled="{{busy || importing || saving}}" aria-label="选择原图{{index + 1}}"><image src="{{item.path}}" mode="aspectFit" /></button>
-      <button class="remove-source" data-index="{{index}}" bindtap="removeImage" disabled="{{busy || importing || saving}}" aria-label="移除原图{{index + 1}}"><image src="/images/ui/x.svg" /></button><text>{{item.width}} × {{item.height}}</text>
+      <button class="source-photo-button" data-index="{{index}}" bindtap="selectImage" bindlongpress="previewSource" disabled="{{busy || importing || saving || sharing}}" aria-label="选择原图{{index + 1}}"><image src="{{item.path}}" mode="aspectFit" /></button>
+      <button class="remove-source" data-index="{{index}}" bindtap="removeImage" disabled="{{busy || importing || saving || sharing}}" aria-label="移除原图{{index + 1}}"><image src="/images/ui/x.svg" /></button><text>{{item.width}} × {{item.height}}</text>
     </view>
   </view></scroll-view>
 
   <block wx:if="{{mode === 'batch'}}">
-    <view class="preset-row"><view class="preset-picker"><text class="small-label">处理预设{{dirty ? ' · 已修改' : ''}}</text><picker class="preset-select" range="{{presets}}" range-key="name" value="{{presetIndex}}" bindchange="choosePreset" disabled="{{busy || importing || saving}}"><view class="picker-value"><text>{{presetName}}</text><image src="/images/ui/chevron-down.svg" /></view></picker></view>
-      <button class="icon-button save-preset" bindtap="savePreset" disabled="{{busy || importing || saving}}" aria-label="保存预设"><image src="/images/ui/save.svg" /></button>
-      <button wx:if="{{customPreset}}" class="icon-button copy-preset" data-copy="true" bindtap="savePreset" disabled="{{busy || importing || saving}}" aria-label="另存预设"><image src="/images/ui/copy.svg" /></button>
-      <button wx:if="{{customPreset}}" class="icon-button delete-preset" bindtap="deletePreset" disabled="{{busy || importing || saving}}" aria-label="删除预设"><image src="/images/ui/trash.svg" /></button>
+    <view class="preset-row"><view class="preset-picker"><text class="small-label">处理预设{{dirty ? ' · 已修改' : ''}}</text><picker class="preset-select" range="{{presets}}" range-key="name" value="{{presetIndex}}" bindchange="choosePreset" disabled="{{busy || importing || saving || sharing}}"><view class="picker-value"><text>{{presetName}}</text><image src="/images/ui/chevron-down.svg" /></view></picker></view>
+      <button class="icon-button save-preset" bindtap="savePreset" disabled="{{busy || importing || saving || sharing}}" aria-label="保存预设"><image src="/images/ui/save.svg" /></button>
+      <button wx:if="{{customPreset}}" class="icon-button copy-preset" data-copy="true" bindtap="savePreset" disabled="{{busy || importing || saving || sharing}}" aria-label="另存预设"><image src="/images/ui/copy.svg" /></button>
+      <button wx:if="{{customPreset}}" class="icon-button delete-preset" bindtap="deletePreset" disabled="{{busy || importing || saving || sharing}}" aria-label="删除预设"><image src="/images/ui/trash.svg" /></button>
     </view>
     <template is="config-form" data="{{c:config,scope:'config',exactOnly:false,colors,positionNames,locked:busy || importing || saving}}" />
   </block>
   <block wx:else>
-    <view class="section-heading"><text>输出规格<text class="count-label">已选 {{selectedCount}}</text></text><button class="text-button add-variant" bindtap="addVariant" disabled="{{busy || importing || saving || variants.length >= 6}}"><image src="/images/ui/plus.svg" />新建规格</button></view>
+    <view class="section-heading"><text>输出规格<text class="count-label">已选 {{selectedCount}}</text></text><button class="text-button add-variant" bindtap="addVariant" disabled="{{busy || importing || saving || variants.length >= 6 || sharing}}"><image src="/images/ui/plus.svg" />新建规格</button></view>
     <checkbox-group class="variant-list" bindchange="toggleVariants">
       <view wx:for="{{variantViews}}" wx:key="id" class="variant-row">
-        <label class="variant-choice"><checkbox value="{{item.id}}" checked="{{item.selected}}" color="#137d68" disabled="{{busy || importing || saving}}" /><view class="variant-preview"><image wx:if="{{images.length}}" src="{{images[activeIndex].path}}" mode="{{item.fit === 'cover' ? 'aspectFill' : 'aspectFit'}}" style="{{item.previewStyle}}" /><view wx:else class="ratio-placeholder" style="{{item.previewStyle}}"><image src="/images/ui/image.svg" /></view></view><view class="variant-copy"><text class="variant-name">{{item.name}}</text><text class="variant-meta">{{item.width}} × {{item.height}} · {{item.format === 'jpg' ? 'JPG' : 'PNG'}}</text><text class="variant-meta">{{item.fit === 'cover' ? '居中裁剪' : '完整留白'}}{{item.targetKB ? ' · ' + item.targetKB + ' KB' : ''}}{{item.watermarkEnabled ? ' · 水印' : ''}}</text></view></label>
-        <view class="variant-actions"><button class="icon-button edit-variant" data-index="{{index}}" bindtap="editVariant" disabled="{{busy || importing || saving}}" aria-label="编辑{{item.name}}"><image src="/images/ui/pencil.svg" /></button><button class="icon-button delete-variant" data-id="{{item.id}}" bindtap="deleteVariant" disabled="{{busy || importing || saving || variants.length <= 1}}" aria-label="删除{{item.name}}"><image src="/images/ui/trash.svg" /></button></view>
+        <label class="variant-choice"><checkbox value="{{item.id}}" checked="{{item.selected}}" color="#137d68" disabled="{{busy || importing || saving || sharing}}" /><view class="variant-preview"><image wx:if="{{images.length}}" src="{{images[activeIndex].path}}" mode="{{item.fit === 'cover' ? 'aspectFill' : 'aspectFit'}}" style="{{item.previewStyle}}" /><view wx:else class="ratio-placeholder" style="{{item.previewStyle}}"><image src="/images/ui/image.svg" /></view></view><view class="variant-copy"><text class="variant-name">{{item.name}}</text><text class="variant-meta">{{item.width}} × {{item.height}} · {{item.format === 'jpg' ? 'JPG' : 'PNG'}}</text><text class="variant-meta">{{item.fit === 'cover' ? '居中裁剪' : '完整留白'}}{{item.targetKB ? ' · ' + item.targetKB + ' KB' : ''}}{{item.watermarkEnabled ? ' · 水印' : ''}}</text></view></label>
+        <view class="variant-actions"><button class="icon-button edit-variant" data-index="{{index}}" bindtap="editVariant" disabled="{{busy || importing || saving || sharing}}" aria-label="编辑{{item.name}}"><image src="/images/ui/pencil.svg" /></button><button class="icon-button delete-variant" data-id="{{item.id}}" bindtap="deleteVariant" disabled="{{busy || importing || saving || variants.length <= 1 || sharing}}" aria-label="删除{{item.name}}"><image src="/images/ui/trash.svg" /></button></view>
       </view>
     </checkbox-group>
   </block>
@@ -81,15 +81,15 @@
   <view wx:if="{{error}}" class="error-message"><image src="/images/ui/circle-alert.svg" /><text>{{error}}</text></view>
   <view wx:if="{{results.length}}" id="workflowResults" class="results workflow-results">
     <view class="section-heading"><text>处理结果</text><text class="result-count">{{resultSummary}}</text></view>
-    <button class="save-all" bindtap="saveResults" disabled="{{saving || busy}}"><image src="/images/ui/download.svg" />{{saving ? '正在保存' : '全部保存'}}</button>
+    <button class="save-all" bindtap="saveResults" disabled="{{saving || busy || sharing}}"><image src="/images/ui/download.svg" />{{saving ? '正在保存' : '全部保存'}}</button>
     <view class="result-grid">
-      <view wx:for="{{results}}" wx:key="id" class="result-item"><image class="result-photo" src="{{item.path}}" mode="aspectFit" data-index="{{index}}" bindtap="previewResult" /><view class="result-label">{{item.label}}</view><view class="result-meta"><text>{{item.width}} × {{item.height}}</text><text>{{item.formatText}} · {{item.sizeText}}</text></view><view wx:if="{{item.targetKB}}" class="target-status {{item.targetMet ? '' : 'unmet'}}">{{item.targetMet ? '体积达标' : '超出体积上限'}} · {{item.targetKB}} KB</view><text wx:if="{{item.warning}}" class="warning">{{item.warning}}</text><view class="result-actions"><button data-index="{{index}}" bindtap="saveResults" disabled="{{saving || busy}}"><image src="/images/ui/download.svg" />保存</button></view></view>
+      <view wx:for="{{results}}" wx:key="id" class="result-item"><image class="result-photo" src="{{item.path}}" mode="aspectFit" data-index="{{index}}" bindtap="previewResult" /><view class="result-label">{{item.label}}</view><view class="result-meta"><text>{{item.width}} × {{item.height}}</text><text>{{item.formatText}} · {{item.sizeText}}</text></view><view wx:if="{{item.targetKB}}" class="target-status {{item.targetMet ? '' : 'unmet'}}">{{item.targetMet ? '体积达标' : '超出体积上限'}} · {{item.targetKB}} KB</view><text wx:if="{{item.warning}}" class="warning">{{item.warning}}</text><view class="result-actions"><button data-index="{{index}}" bindtap="saveResults" disabled="{{saving || busy || sharing}}"><image src="/images/ui/download.svg" />保存</button></view><button class="share-result" data-index="{{index}}" bindtap="shareResult" disabled="{{busy || importing || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view>
     </view>
   </view>
 </view>
 <view class="bottom-bar" wx:if="{{!draft}}">
   <view wx:if="{{busy}}" class="progress-row"><view>{{progressLabel}}<progress percent="{{progress}}" activeColor="#137d68" stroke-width="4" /></view><button bindtap="cancelProcess">取消</button></view>
-  <block wx:else><view class="bottom-info"><text>{{images.length}} 张原图 → {{outputCount}} 张</text><text class="bottom-caption">{{importing ? importLabel : (mode === 'batch' ? presetName : selectedCount + ' 个输出规格')}}</text></view><button class="primary export-button" bindtap="process" disabled="{{importing || saving || !outputCount}}"><image src="/images/ui/sparkles-white.svg" />{{importing ? '检查中' : '生成图片'}}</button></block>
+  <block wx:else><view class="bottom-info"><text>{{images.length}} 张原图 → {{outputCount}} 张</text><text class="bottom-caption">{{importing ? importLabel : (mode === 'batch' ? presetName : selectedCount + ' 个输出规格')}}</text></view><button class="primary export-button" bindtap="process" disabled="{{importing || saving || !outputCount || sharing}}"><image src="/images/ui/sparkles-white.svg" />{{importing ? '检查中' : '生成图片'}}</button></block>
 </view>
 <view wx:if="{{draft}}" class="sheet-mask" catchtouchmove="noop">
   <view class="variant-sheet"><view class="sheet-heading"><text>{{draftIndex < 0 ? '新建规格' : '编辑规格'}}</text><button class="icon-button" aria-label="关闭规格编辑" bindtap="closeDraft"><image src="/images/ui/x.svg" /></button></view>
