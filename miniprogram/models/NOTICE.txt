@@ -1,0 +1,16 @@
+MediaPipe Selfie Segmentation
+
+Original model: Google MediaPipe, Apache License 2.0.
+Original project: https://github.com/google-ai-edge/mediapipe
+Model overview: https://chuoling.github.io/mediapipe/solutions/selfie_segmentation.html
+
+ONNX conversion distributed by onnx-community under Apache License 2.0:
+https://huggingface.co/onnx-community/mediapipe_selfie_segmentation
+Pinned revision: be49485c8e027524be38591817fc5cd31bd9d00e
+File: onnx/model.onnx, 462352 bytes, unchanged FP32 weights.
+SHA256: 3241ac4ad8aa35bdaf33946776db29f7c283a413aa0b0dacb9483594b4531aad
+
+This model is bundled locally. No photo is uploaded for inference.
+The model is a person segmentation model, not a document-photo certification
+or face identification model. No endorsement by the original authors is implied.
+See LICENSE.txt for the complete Apache License 2.0.

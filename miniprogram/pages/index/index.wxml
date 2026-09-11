@@ -20,6 +20,7 @@
   <view class="workflow-section">
     <view class="section-heading"><text>更多工具</text></view>
     <button class="workflow-tool" bindtap="openBeads" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/beads.svg" /><text>拼豆图纸</text><text class="workflow-detail">色号与用豆清单</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
+    <button class="workflow-tool portrait-entrance" bindtap="openPortrait" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/portrait.svg" /><text>人像抠图</text><text class="workflow-detail">换底色与修边</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
     <button class="workflow-tool" data-mode="batch" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/batch.svg" /><text>批量处理</text><text class="workflow-detail">预设复用</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
     <button class="workflow-tool" data-mode="variants" bindtap="openWorkflow" hover-class="tool-pressed"><image class="workflow-icon" src="/images/tools/variants.svg" /><text>一图多规格</text><text class="workflow-detail">多种尺寸</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
   </view>

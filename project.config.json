@@ -69,7 +69,12 @@
   "srcMiniprogramRoot": "miniprogram/",
   "packOptions": {
     "ignore": [],
-    "include": []
+    "include": [
+      {
+        "type": "folder",
+        "value": "models"
+      }
+    ]
   },
   "editorSetting": {
     "tabIndent": "insertSpaces",

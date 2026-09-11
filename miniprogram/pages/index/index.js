@@ -26,6 +26,7 @@ Page({
   },
   openWorkflow(event) { wx.navigateTo({ url: '/pages/workflow/index?mode=' + event.currentTarget.dataset.mode }); },
   openBeads() { wx.navigateTo({ url: '/pages/beads/index' }); },
+  openPortrait() { wx.navigateTo({ url: '/pages/portrait/index' }); },
   openDemo() { wx.navigateTo({ url: '/pages/editor/index?tool=crop&demo=1' }); },
   openHistory() { wx.navigateTo({ url: '/pages/history/index' }); },
   previewRecent(event) {

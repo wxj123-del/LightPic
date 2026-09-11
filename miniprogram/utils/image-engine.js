@@ -659,5 +659,17 @@ async function renderCanvasImage(canvas, dimensions, draw, signal) {
   } finally { activeCanvases.delete(canvas); }
 }
 
+async function readPortraitRaster(canvas, source, signal) {
+  validateCanvas(canvas); validateSource(source); checkCancelled(signal);
+  activeCanvases.add(canvas);
+  try {
+    const image = await loadImage(canvas, source.path, signal); checkCancelled(signal);
+    const dimensions = geometry.fitDimensions(source.width, source.height, { maxEdge: 1280 });
+    const context = setupCanvas(canvas, dimensions, { format: 'png' });
+    context.drawImage(image, 0, 0, dimensions.width, dimensions.height);
+    return { width: dimensions.width, height: dimensions.height, data: context.getImageData(0, 0, dimensions.width, dimensions.height).data };
+  } finally { activeCanvases.delete(canvas); }
+}
+
 module.exports = { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview,
-  sampleImagePixels, renderCanvasImage };
+  sampleImagePixels, renderCanvasImage, readPortraitRaster };

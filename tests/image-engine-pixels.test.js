@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCanvas, Image, loadImage } = require('@napi-rs/canvas');
-const { processImages, processWorkflow, getImageInfo, renderPixelatedPreview } = require('../miniprogram/utils/image-engine');
+const { processImages, processWorkflow, getImageInfo, renderPixelatedPreview, readPortraitRaster, renderCanvasImage } = require('../miniprogram/utils/image-engine');
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lightpic-pixels-'));
 let sequence = 0;
@@ -71,6 +71,24 @@ function assertPixelsEqual(actual, expected) {
 }
 
 const colors = [[223, 54, 64], [42, 162, 86], [54, 98, 212], [234, 179, 47], [143, 74, 178], [30, 170, 182], [237, 108, 52], [122, 181, 54], [219, 93, 150]];
+test('portrait decoding bounds large images, preserves aspect/alpha and exports actual transparent PNG', async () => {
+  const { canvas } = nativePlatform();
+  const large = fixture('portrait-large', 2560, 1440, () => [0, 0, 200, 128]);
+  const raster = await readPortraitRaster(canvas, large);
+  assert.deepEqual([raster.width, raster.height], [1280, 720]);
+  assert.equal(raster.data.length, 1280 * 720 * 4); assert.equal(raster.data[3], 128);
+  const narrow = await readPortraitRaster(canvas, fixture('portrait-narrow', 1, 2560, () => [200, 0, 0, 255]));
+  assert.deepEqual([narrow.width, narrow.height], [1, 1280]);
+  await assert.rejects(readPortraitRaster(canvas, large, { aborted: true }), { code: 'CANCELLED' });
+  const small = fixture('portrait-transparent', 8, 4, (x) => [0, 0, 200, x < 4 ? 0 : 128]);
+  const decoded = await readPortraitRaster(canvas, small);
+  const exported = await renderCanvasImage(canvas, decoded, (ctx) => {
+    const data = ctx.createImageData(decoded.width, decoded.height); data.data.set(decoded.data); ctx.putImageData(data, 0, 0);
+  });
+  const output = await pixels(exported.path);
+  assert.equal(output.data[3], 0); assert.equal(output.data[7 * 4 + 3], 128);
+});
+
 const nineColors = fixture('nine-colors', 301, 203, (x, y) => {
   const row = Math.min(2, Math.floor(y * 3 / 203));
   const column = Math.min(2, Math.floor(x * 3 / 301));

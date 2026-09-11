@@ -1,0 +1,28 @@
+<view class="portrait-page">
+  <view wx:if="{{!source}}" class="import-section">
+    <button class="choose-empty" bindtap="chooseImage" disabled="{{choosing || busy}}"><image src="/images/ui/image.svg" /><text>选择人像照片</text></button>
+    <button class="demo-button" bindtap="useDemo" disabled="{{choosing || busy}}"><image src="/images/portrait-demo.jpg" mode="aspectFill" /><text>使用示例图片</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
+  </view>
+  <view wx:else class="source-row"><image src="{{source.path}}" mode="aspectFill" /><view><text>{{width}} × {{height}}</text><text class="muted">{{maskOrigin === 'auto' ? '自动抠图' : maskOrigin === 'manual' ? '手动修图' : '原图'}}</text></view><button bindtap="chooseImage" disabled="{{choosing || busy || saving || sharing}}"><image src="/images/ui/image.svg" />换图</button></view>
+  <view wx:if="{{supportReason}}" class="support-message">{{supportReason}}</view>
+  <view wx:if="{{error}}" class="error-message">{{error}}</view>
+  <view wx:if="{{busy}}" class="progress-row"><text>{{progress}}</text><button bindtap="cancel">取消</button></view>
+  <view hidden="{{!source}}" class="workspace">
+    <canvas type="2d" id="portraitCanvas" class="portrait-canvas" style="height:{{canvasHeight}}px" disable-scroll="true" catchtouchstart="touchStart" catchtouchmove="touchMove" catchtouchend="touchEnd" catchtouchcancel="touchEnd" />
+    <view class="view-toolbar"><view class="zoom-controls"><button class="icon-button" data-factor="0.75" bindtap="zoomView" aria-label="缩小"><image src="/images/ui/minus.svg" /></button><text>{{zoom}}%</text><button class="icon-button" data-factor="1.333333" bindtap="zoomView" aria-label="放大"><image src="/images/ui/plus.svg" /></button><button class="icon-button" bindtap="fitView" aria-label="适应画布"><image src="/images/ui/maximize.svg" /></button></view><button class="compare-button {{comparing ? 'active' : ''}}" bindtap="toggleCompare" disabled="{{!hasMask || busy || saving || sharing}}"><image src="/images/ui/scan.svg" />{{comparing ? '返回效果' : '对比原图'}}</button></view>
+    <view class="process-actions"><button class="primary auto-button" bindtap="autoCutout" disabled="{{!ready || busy || choosing || saving || sharing || !supported}}"><image src="/images/ui/sparkles-white.svg" />{{hasMask ? '重新自动抠图' : '自动抠图'}}</button><button class="manual-button" bindtap="manualCutout" disabled="{{!ready || busy || choosing || saving || sharing}}"><image src="/images/ui/pencil.svg" />手动修图</button></view>
+    <view wx:if="{{hasMask}}" class="editing">
+      <view class="edit-toolbar">
+        <button class="edit-tool {{tool === 'move' ? 'active' : ''}}" data-tool="move" bindtap="setTool" disabled="{{busy || saving || sharing}}"><image src="/images/ui/hand.svg" /><text>移动</text></button>
+        <button class="edit-tool {{tool === 'erase' ? 'active' : ''}}" data-tool="erase" bindtap="setTool" disabled="{{busy || saving || sharing}}"><image src="/images/ui/eraser.svg" /><text>擦除</text></button>
+        <button class="edit-tool {{tool === 'restore' ? 'active' : ''}}" data-tool="restore" bindtap="setTool" disabled="{{busy || saving || sharing}}"><image src="/images/ui/paintbrush.svg" /><text>恢复</text></button>
+        <view class="undo-controls"><button class="icon-button" bindtap="undo" disabled="{{!canUndo || busy || saving || sharing}}" aria-label="撤销"><image src="/images/ui/undo-2.svg" /></button><button class="icon-button" bindtap="redo" disabled="{{!canRedo || busy || saving || sharing}}" aria-label="重做"><image src="/images/ui/redo-2.svg" /></button></view>
+      </view>
+      <view class="brush-row"><text>画笔大小</text><slider min="4" max="60" step="2" value="{{brush}}" bindchange="setBrush" activeColor="#137d68" block-size="20" disabled="{{busy || saving || sharing}}" /><view class="brush-size"><view style="width:{{brush / 3 + 4}}px;height:{{brush / 3 + 4}}px" /></view></view>
+      <view class="background-row"><text>背景</text><view class="backgrounds"><button wx:for="{{backgrounds}}" wx:key="id" class="background-option {{background === item.id ? 'selected' : ''}}" data-color="{{item.id}}" bindtap="setBackground" disabled="{{busy || saving || sharing}}" aria-label="{{item.name}}背景"><view class="background-swatch {{item.id ? '' : 'transparent'}}" style="{{item.id ? 'background:' + item.id : ''}}" /><text>{{item.name}}</text></button></view></view>
+      <button class="primary export-button" bindtap="exportResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/download-white.svg" />生成图片</button>
+    </view>
+  </view>
+  <view wx:if="{{result}}" id="portraitResult" class="result-section"><view class="result-heading"><text>{{result.label}}</text><text class="muted">{{result.width}} × {{result.height}} · PNG</text></view><button class="result-preview" bindtap="previewResult"><image src="{{result.path}}" mode="aspectFit" /></button><view class="result-actions"><button bindtap="saveResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/download.svg" />保存相册</button><button bindtap="shareResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view></view>
+  <canvas type="2d" id="portraitWork" class="hidden-canvas" /><canvas type="2d" id="portraitComposite" class="hidden-canvas" />
+</view>

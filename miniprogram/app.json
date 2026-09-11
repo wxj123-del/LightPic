@@ -4,7 +4,8 @@
     "pages/editor/index",
     "pages/workflow/index",
     "pages/history/index",
-    "pages/beads/index"
+    "pages/beads/index",
+    "pages/portrait/index"
   ],
   "window": {
     "backgroundColor": "#f5f6f7",
