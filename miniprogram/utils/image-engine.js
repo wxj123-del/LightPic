@@ -98,10 +98,18 @@ async function fileSize(path, signal) {
 
 async function getImageInfo(path) {
   if (!path || typeof path !== 'string') throw createError('图片路径无效');
+  // wxfile and tmp/usr URLs are WeChat's local files, not external image URLs.
+  if (path !== path.trim() || /[\x00-\x1f\x7f]/.test(path) || path.startsWith('//') || path.includes('\\')
+    || (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^(wxfile:\/\/|https?:\/\/(tmp|usr)\/)/i.test(path))) {
+    throw createError('仅支持本地图片，请从相册重新选择', 'REMOTE_IMAGE');
+  }
   const api = platform();
   const info = await invoke(api.getImageInfo.bind(api), { src: path });
   geometry.positiveNumber(info.width, '图片宽度');
   geometry.positiveNumber(info.height, '图片高度');
+  if (info.type && !['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'tiff'].includes(info.type.toLowerCase())) {
+    throw createError('图片格式不支持，请选择 JPG 或 PNG 图片', 'INVALID_IMAGE');
+  }
   let localPath = info.path || path;
   // WeChat sometimes strips the leading slash from files in the app package.
   if (path.startsWith('/') && !localPath.startsWith('/') && !/^[a-z][a-z0-9+.-]*:/i.test(localPath)) localPath = path;

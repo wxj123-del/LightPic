@@ -29,15 +29,15 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     async checkImages(images, options = {}) {
       safetyCalls.images.push(images);
       images.forEach((image) => approved.add(fingerprint(image)));
-      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检测通过' });
+      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检查通过' });
     },
     async checkText(text) { safetyCalls.texts.push(text); },
-    assertApproved(images) {
-      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检测图片'), { code: 'UNAPPROVED' });
+    assertReady(images) {
+      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检查图片'), { code: 'UNAPPROVED' });
     },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('content-safety') ? safety : name.includes('history') ? history : geometry,
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('local-image-check') ? safety : name.includes('history') ? history : geometry,
     wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
@@ -319,21 +319,21 @@ test('image checks keep candidates private, report progress and allow retry afte
     safety.checkImages = (images, options) => {
       assert.equal(page.data.images[0], original);
       assert.equal(page.data.importing, true);
-      options.onProgress({ completed: 1, total: 2, label: '正在检测第 2 张' });
+      options.onProgress({ completed: 1, total: 2, label: '正在检查第 2 张' });
       return new Promise((_, reject) => { rejectCheck = reject; });
     };
     const importing = page.loadPaths(['/candidate.jpg']);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(page.data.importProgress, 50);
-    assert.equal(page.data.importLabel, '正在检测第 2 张');
-    rejectCheck(Object.assign(new Error('图片未通过检测'), { code }));
+    assert.equal(page.data.importLabel, '正在检查第 2 张');
+    rejectCheck(Object.assign(new Error('图片未通过检查'), { code }));
     await importing;
     assert.equal(page.data.images[0], original);
     assert.equal(page.data.importing, false);
     assert.equal(page.data.importCanRetry, true);
     assert.equal(page.data.importStatus, 'failed');
     page.updateOption('quality', 65);
-    assert.equal(page.data.importError, '图片未通过检测');
+    assert.equal(page.data.importError, '图片未通过检查');
     safety.checkImages = pass;
     await page.retryImport();
     assert.equal(page.data.images[0].path, '/candidate.jpg');
@@ -372,7 +372,7 @@ test('unapproved input cannot invoke the engine and can be rechecked from the im
   await page.process();
   assert.equal(runs, 0);
   assert.equal(page.data.importCanRetry, true);
-  assert.match(page.data.importError, /重新检测/);
+  assert.match(page.data.importError, /重新检查/);
   await page.retryImport();
   assert.equal(page.data.importStatus, '');
 });
@@ -381,7 +381,7 @@ test('watermark rejection and cancellation block both rendering and history writ
   let runs = 0;
   const { page, safety, calls } = pageWith({ processImages: async () => { runs += 1; return []; } });
   page.data.tool = 'watermark';
-  safety.checkText = async () => { throw Object.assign(new Error('水印文字未通过检测'), { code: 'REJECTED' }); };
+  safety.checkText = async () => { throw Object.assign(new Error('水印文字未通过检查'), { code: 'REJECTED' }); };
   await page.process();
   assert.equal(runs, 0); assert.equal(calls.length, 0);
   assert.equal(page.data.busy, false); assert.match(page.data.error, /水印文字未通过/);
@@ -403,7 +403,7 @@ test('generated outputs stay private until approved and rejected results are rem
   assert.equal(page.data.busy, true);
   assert.equal(page.data.results.length, 0);
   assert.equal(calls.length, 0);
-  rejectCheck(Object.assign(new Error('处理结果未通过检测'), { code: 'REJECTED' }));
+  rejectCheck(Object.assign(new Error('处理结果未通过检查'), { code: 'REJECTED' }));
   await processing;
   assert.equal(page.data.busy, false);
   assert.equal(page.data.results.length, 0);

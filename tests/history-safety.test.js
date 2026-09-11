@@ -16,9 +16,9 @@ function setup(check) {
   let definition;
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/history/index'), 'utf8'), {
     Page: (page) => { definition = page; },
-    require: (name) => name.includes('media-access') ? media : name.includes('content-safety') ? {
+    require: (name) => name.includes('media-access') ? media : name.includes('local-image-check') ? {
       checkImages: async (...args) => { calls.push('check'); if (check) await check(...args); },
-      assertApproved: () => calls.push('approved'),
+      assertReady: () => calls.push('approved'),
     } : name.includes('image-engine') ? { getImageInfo: async () => image } : {},
     wx,
   });
@@ -35,7 +35,7 @@ test('history save checks the real file before album access', async () => {
 });
 
 test('history rejection keeps the album untouched and shows a persistent error', async () => {
-  const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容未通过合规检测'), { code: 'REJECTED' }); });
+  const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容未通过文件检查'), { code: 'REJECTED' }); });
   await page.save(event);
   assert.deepEqual(calls, ['check']);
   assert.match(page.data.checkError, /未通过/);

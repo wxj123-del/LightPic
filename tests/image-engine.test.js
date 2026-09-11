@@ -138,6 +138,20 @@ test('metadata reports actual file bytes and retains resolved path', async () =>
   assert.deepEqual(await getImageInfo('photo.jpg'), { path: 'photo.jpg', width: 1200, height: 800, size: 200000 });
 });
 
+test('local image metadata rejects external URLs before the native API can download them', async () => {
+  fakePlatform();
+  let calls = 0;
+  global.wx.getImageInfo = () => { calls += 1; };
+  for (const path of ['https://example.com/photo.jpg', 'http://example.com/photo.jpg', '//example.com/a.png', 'data:image/png;base64,xxx', 'cloud://env/a.jpg', ' https://example.com/a.png', 'ht\ntps://example.com/a.png', 'https://tmp.example.com/a.png']) {
+    await assert.rejects(getImageInfo(path), (error) => error.code === 'REMOTE_IMAGE');
+  }
+  assert.equal(calls, 0);
+  fakePlatform();
+  for (const path of ['http://tmp/photo.jpg', 'http://usr/photo.jpg', 'wxfile://tmp/photo.jpg', '/images/sample.jpg']) {
+    assert.equal((await getImageInfo(path)).path, path);
+  }
+});
+
 test('metadata preserves rooted package paths when WeChat removes their leading slash', async () => {
   fakePlatform();
   const inspected = [];

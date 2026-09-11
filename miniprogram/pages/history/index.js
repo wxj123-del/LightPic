@@ -1,5 +1,5 @@
 const { listHistory, removeHistory, clearHistory } = require('../../utils/history');
-const safety = require('../../utils/content-safety');
+const imageCheck = require('../../utils/local-image-check');
 const engine = require('../../utils/image-engine');
 const media = require('../../utils/media-access');
 
@@ -31,17 +31,17 @@ Page({
   async save(event) {
     if (this.data.busy) return;
     this._checkSignal = { aborted: false };
-    this.setData({ busy: true, checking: true, checkLabel: '正在检测内容', checkError: '' });
+    this.setData({ busy: true, checking: true, checkLabel: '正在检查图片', checkError: '' });
     try {
       const path = event.currentTarget.dataset.path;
       if (!this.data.entries.some((entry) => entry.path === path)) throw new Error('图片记录不存在，请刷新后重试');
       const image = await engine.getImageInfo(path);
-      await safety.checkImages([image], { signal: this._checkSignal, onProgress: ({ label }) => {
+      await imageCheck.checkImages([image], { signal: this._checkSignal, onProgress: ({ label }) => {
         if (!this._gone) this.setData({ checkLabel: label });
       } });
       if (this._gone || this._checkSignal.aborted) return;
       this.setData({ checking: false });
-      await media.saveImages([image], { isActive: () => !this._gone && !this._checkSignal.aborted, assertApproved: safety.assertApproved });
+      await media.saveImages([image], { isActive: () => !this._gone && !this._checkSignal.aborted, assertReady: imageCheck.assertReady });
       if (this._gone) return;
       wx.showToast({ title: '已保存到相册', icon: 'success' });
     } catch (error) {

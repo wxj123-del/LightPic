@@ -17,7 +17,6 @@ async function restore() {
   await app.evaluate(() => {
     const state = getApp().__albumSmoke;
     if (!state) return;
-    Object.assign(state.safety, state.originalSafety);
     Object.assign(state.history, state.originalHistory);
     Object.assign(wx, state.originalApis);
     delete getApp().__albumSmoke;
@@ -30,15 +29,11 @@ async function main() {
   const exceptions = [];
   app.on('exception', (error) => exceptions.push(error));
   await app.evaluate(() => {
-    const safety = require('utils/content-safety.js');
     const history = require('utils/history.js');
     const state = getApp().__albumSmoke = {
-      safety, history, originalSafety: { ...safety }, originalHistory: { ...history }, originalApis: {},
+      history, originalHistory: { ...history }, originalApis: {},
     };
     for (const method of ['getSetting', 'getPrivacySetting', 'getAppAuthorizeSetting', 'showModal', 'openSetting', 'openAppAuthorizeSetting', 'saveImageToPhotosAlbum']) state.originalApis[method] = wx[method];
-    safety.checkImages = async () => {};
-    safety.checkText = async () => {};
-    safety.assertApproved = () => {};
     history.addHistory = async (images) => images;
     wx.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': state.album } });
     wx.getPrivacySetting = (args) => args.success({ needAuthorization: state.privacyDenied });
@@ -52,7 +47,7 @@ async function main() {
       wx.getImageInfo({ src: args.filePath, success: () => { state.saves += 1; args.success({}); }, fail: args.fail });
     };
   });
-  const report = { testedAt: new Date().toISOString(), verification: 'Simulator with explicit review and permission API substitutes; no real album writes or cloud uploads', pages: {} };
+  const report = { testedAt: new Date().toISOString(), verification: 'Real local image checks; simulated permission APIs and album writes. No cloud content moderation.', pages: {} };
   for (const name of ['editor', 'workflow', 'history']) {
     const page = await app.reLaunch(`/pages/${name}/index`);
     if (name === 'history') {

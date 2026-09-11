@@ -18,7 +18,7 @@ async function restore() {
       }
     }
     if (state) {
-      Object.assign(state.safety, state.originalSafety);
+      Object.assign(state.imageCheck, state.originalCheck);
       Object.assign(state.history, state.originalHistory);
       wx.saveImageToPhotosAlbum = state.originalAlbum;
       wx.getSetting = state.originalSetting;
@@ -27,6 +27,7 @@ async function restore() {
     const cloudState = getApp().__releaseCloud;
     if (cloudState) {
       Object.assign(wx.cloud, cloudState.original);
+      Object.assign(wx, cloudState.network);
       delete getApp().__releaseCloud;
     }
   });
@@ -68,44 +69,47 @@ async function main() {
   app = await automator.connect({ wsEndpoint: endpoint });
   console.log('automation connected');
   await restore();
-  // Keep local rendering tests isolated even when the app has a real cloud environment.
+  // Every network attempt is a regression in the local-only processing flow.
   await app.evaluate(() => {
     const state = getApp().__releaseCloud = {
-      original: { callFunction: wx.cloud.callFunction, uploadFile: wx.cloud.uploadFile, deleteFile: wx.cloud.deleteFile },
-      uploads: 0,
+      original: {}, network: {}, calls: [],
     };
-    wx.cloud.callFunction = (options) => options.success({ result: { status: 'error', code: 'NOT_CONFIGURED' } });
-    wx.cloud.uploadFile = () => { state.uploads += 1; throw new Error('Cloud uploads are forbidden in local regression'); };
-    wx.cloud.deleteFile = () => { throw new Error('Cloud deletion is forbidden in local regression'); };
+    for (const method of ['init', 'callFunction', 'uploadFile', 'downloadFile', 'deleteFile']) {
+      state.original[method] = wx.cloud[method];
+      wx.cloud[method] = () => { state.calls.push(`cloud.${method}`); throw new Error('Unexpected cloud call'); };
+    }
+    for (const method of ['request', 'uploadFile', 'downloadFile', 'connectSocket']) {
+      state.network[method] = wx[method];
+      wx[method] = () => { state.calls.push(method); throw new Error('Unexpected network call'); };
+    }
   });
   app.on('exception', (error) => errors.push(error));
   let page = await app.reLaunch('/pages/editor/index?demo=1');
-  await until(async () => (await page.data('importStatus')) === 'failed' && !(await page.data('importing')), 'unconfigured safety gate');
-  assert.match(await page.data('importError'), /尚未配置/);
-  assert.equal((await page.data('images')).length, 0);
-  console.log('unconfigured safety gate: verified with isolated cloud transport');
+  await until(async () => !(await page.data('importing')), 'local image import');
+  assert.equal(await page.data('importError'), '');
+  assert.equal((await page.data('images')).length, 1);
+  assert.equal(require('../miniprogram/config/content-safety').env, '');
+  console.log('local image import: verified without a cloud environment');
   // Only the automation process installs these substitutes. Nothing is added to production code.
   await app.evaluate(() => {
-    const safety = require('utils/content-safety.js');
+    const imageCheck = require('utils/local-image-check.js');
     const history = require('utils/history.js');
     const state = getApp().__releaseSmoke = {
-      safety, history, imageChecks: 0, textChecks: 0, albumCalls: 0, historyCalls: 0,
-      originalSafety: { ...safety }, originalHistory: { ...history },
+      imageCheck, history, imageChecks: 0, textChecks: 0, albumCalls: 0, historyCalls: 0,
+      originalCheck: { ...imageCheck }, originalHistory: { ...history },
       originalAlbum: wx.saveImageToPhotosAlbum, originalSetting: wx.getSetting,
     };
-    safety.checkImages = async (images, options = {}) => {
-      if (options.signal && options.signal.aborted) throw Object.assign(new Error('检测已取消'), { code: 'CANCELLED' });
+    imageCheck.checkImages = async (images, options = {}) => {
       state.imageChecks += images.length;
-      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '自动化测试替身' });
+      return state.originalCheck.checkImages(images, options);
     };
-    safety.assertApproved = () => {};
-    safety.checkText = async () => { state.textChecks += 1; };
+    imageCheck.checkText = async (...args) => { state.textChecks += 1; return state.originalCheck.checkText(...args); };
     history.addHistory = async (results) => { state.historyCalls += 1; return results; };
     wx.getSetting = (options) => options.success({ authSetting: { 'scope.writePhotosAlbum': true } });
     wx.saveImageToPhotosAlbum = (options) => { state.albumCalls += 1; options.success({}); };
   });
   const system = await app.systemInfo();
-  const report = { testedAt: new Date().toISOString(), system, cloudReview: 'NOT VERIFIED: explicit test substitutes; no network upload or real album writes', tools: {}, workflows: {} };
+  const report = { testedAt: new Date().toISOString(), system, validation: 'Real local file checks and Canvas export. No content moderation. Album writes and history persistence are simulated.', tools: {}, workflows: {} };
   const home = await app.reLaunch('/pages/index/index');
   await until(async () => !!await home.$('.brand-logo'), 'home logo');
   const logo = await app.evaluate(() => new Promise((resolve, reject) => wx.getImageInfo({ src: '/images/logo.png', success: resolve, fail: reject })));
@@ -154,7 +158,8 @@ async function main() {
     return { imageChecks: s.imageChecks, textChecks: s.textChecks, albumCalls: s.albumCalls, historyCalls: s.historyCalls };
   });
   report.exceptions = errors;
-  assert.equal(await app.evaluate(() => getApp().__releaseCloud.uploads), 0, 'local regression must not upload images');
+  report.networkCalls = await app.evaluate(() => getApp().__releaseCloud.calls);
+  assert.deepEqual(report.networkCalls, [], 'local processing must never call the network');
   assert.equal(errors.length, 0, JSON.stringify(errors));
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }

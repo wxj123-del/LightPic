@@ -31,18 +31,18 @@ function setup(overrides = {}) {
     async checkImages(images, options = {}) {
       safetyCalls.images.push(images);
       images.forEach((image) => approved.add(fingerprint(image)));
-      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检测通过' });
+      if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检查通过' });
     },
     async checkText(text) { safetyCalls.texts.push(text); },
-    assertApproved(images) {
-      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检测图片'), { code: 'UNAPPROVED' });
+    assertReady(images) {
+      if (images.some((image) => !approved.has(fingerprint(image)))) throw Object.assign(new Error('请重新检查图片'), { code: 'UNAPPROVED' });
     },
   };
   let definition;
   const media = loadMedia(wx);
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/workflow/index'), 'utf8'), {
     Page: (page) => { definition = page; }, wx,
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('content-safety') ? safety : {
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('local-image-check') ? safety : {
       addHistory: async (outputs, mode) => { historyCalls.push({ outputs, mode }); return outputs; },
     },
   });
@@ -233,19 +233,19 @@ test('workflow import checks preserve old images and allow the same rejected or 
     let rejectCheck;
     safety.checkImages = (images, options) => {
       assert.equal(page.data.images[0].path, '/old.jpg');
-      options.onProgress({ completed: 1, total: 2, label: '等待检测结果' });
+      options.onProgress({ completed: 1, total: 2, label: '等待检查结果' });
       return new Promise((_, reject) => { rejectCheck = reject; });
     };
     const importing = page.loadPaths(['/candidate.jpg'], true);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(page.data.importProgress, 50);
-    rejectCheck(Object.assign(new Error('图片检测暂未通过'), { code }));
+    rejectCheck(Object.assign(new Error('图片检查暂未通过'), { code }));
     await importing;
     assert.equal(page.data.images.length, 1);
     assert.equal(page.data.importing, false);
     assert.equal(page.data.importCanRetry, true);
     page.changeConfig(option('quality', 75));
-    assert.equal(page.data.importError, '图片检测暂未通过');
+    assert.equal(page.data.importError, '图片检查暂未通过');
     safety.checkImages = pass;
     await page.retryImport();
     assert.deepEqual(Array.from(page.data.images, (image) => image.path), ['/old.jpg', '/candidate.jpg']);
@@ -285,7 +285,7 @@ test('workflow refuses unapproved sources and checks all distinct enabled waterm
   const texts = [];
   safety.checkText = async (text) => {
     texts.push(text);
-    if (text === '另一水印') throw Object.assign(new Error('水印文字未通过检测'), { code: 'REJECTED' });
+    if (text === '另一水印') throw Object.assign(new Error('水印文字未通过检查'), { code: 'REJECTED' });
   };
   await page.process();
   assert.deepEqual(texts, ['相同水印', '另一水印']);
@@ -312,11 +312,11 @@ test('workflow rejects generated output without exposing, storing or leaking the
   const processing = page.process();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(page.data.results.length, 0); assert.equal(historyCalls.length, 0);
-  rejectCheck(Object.assign(new Error('成品检测超时'), { code: 'TIMEOUT' }));
+  rejectCheck(Object.assign(new Error('成品检查超时'), { code: 'TIMEOUT' }));
   await processing;
   assert.equal(page.data.results.length, 0); assert.equal(historyCalls.length, 0);
   assert.ok(removed.includes(result.path));
-  assert.match(page.data.error, /成品检测超时/); assert.equal(page.data.busy, false);
+  assert.match(page.data.error, /成品检查超时/); assert.equal(page.data.busy, false);
 });
 
 test('unloading during workflow output checks discards late results and expired outputs cannot save', async () => {

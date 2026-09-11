@@ -1,12 +1,18 @@
-# 内容安全检测部署
+# 内容安全说明与历史云部署资料
 
 ## 当前交付状态
 
-用户已要求零成本：客户端 `env` 已清空，不再初始化或调用云服务；控制台中的定时触发器已移除，服务端 `LIGHTPIC_SAFETY_READY` 仍为 `false`。本地 `config.json` 的触发器列表同步置空，避免下次部署重新开启。未购买任何套餐，未删除云函数、数据库或文件。以下为此前部署记录；纯本地处理是否暂缓自动合规审核仍待用户明确，当前客户端继续阻止未经审核的图片进入处理流程。
+2026-09-11 已按用户要求切换为纯本地版本。页面使用 `miniprogram/utils/local-image-check.js` 检查文件格式、尺寸、可读性、大小和水印长度；检查完成后可处理、保存图片，无需云审核。这里不识别涉黄、暴力等内容，不模拟 `pass`，也不声称内容合规。
 
-2026-09-11 状态：云环境为 `cloud1-d0g00axui0c1236a1`，小程序 AppID 为 `wx92141185bc34c7b2`。`imgSecCheck` 已通过微信开发者工具 CLI 部署，上传的是本地 `npm ci --omit=dev --ignore-scripts --install-links` 安装后的完整依赖，压缩包为 7.4 MB。客户端已填写该环境 ID，真实 `prepare` 云调用返回 `NOT_CONFIGURED`，没有上传测试图片或调用微信内容审核接口。
+客户端 `env` 为空，App 不初始化云服务，三个业务页面不再引用云审核模块。控制台中的定时触发器已移除，服务端 `LIGHTPIC_SAFETY_READY` 仍为 `false`，本地 `config.json` 的触发器列表为空。未购买套餐，未删除既有云函数、数据库或文件。当前图片处理不产生服务器、云存储或检测接口用量。
 
-已在控制台配置 `LIGHTPIC_APPID`、`LIGHTPIC_ENV_ID`、`LIGHTPIC_SAFETY_READY=false`，并保存每 5 分钟运行的 `contentSafetyCleanup` 触发器。已创建两个 `ADMINONLY` 集合；任务集合有 `expiresAt`、`traceId`、`status_cleaned`（`status`、`cleaned` 升序）普通索引，回执集合有 `expiresAt` 普通索引。触发器尚未完成真实清理验收；回调密钥未配置时，清理入口也保持阻断。
+以下仅为保留的历史云审核方案，**不是当前版本的部署前置条件**。恢复云审核需要重新接入客户端、适配回调契约并完成真实联调，单独填写环境 ID 不会重新启用审核。
+
+## 历史部署记录（已停用）
+
+云环境为 `cloud1-d0g00axui0c1236a1`，小程序 AppID 为 `wx92141185bc34c7b2`。`imgSecCheck` 曾通过微信开发者工具 CLI 部署，上传的是本地 `npm ci --omit=dev --ignore-scripts --install-links` 安装后的完整依赖，压缩包为 7.4 MB。当时填写环境 ID 后，真实 `prepare` 云调用返回 `NOT_CONFIGURED`，没有上传测试图片或调用微信内容审核接口。
+
+已在控制台配置 `LIGHTPIC_APPID`、`LIGHTPIC_ENV_ID`、`LIGHTPIC_SAFETY_READY=false`。每 5 分钟运行的 `contentSafetyCleanup` 触发器曾保存，后因零成本要求移除。已创建两个 `ADMINONLY` 集合；任务集合有 `expiresAt`、`traceId`、`status_cleaned`（`status`、`cleaned` 升序）普通索引，回执集合有 `expiresAt` 普通索引。触发器未完成真实清理验收；回调密钥未配置时，清理入口也保持阻断。
 
 当前阻塞：环境使用“微信体验版”套餐，函数执行超时被锁定为 3 秒；选择自定义存储规则时，控制台要求升级到个人版或更高套餐。2026-09-11 控制台显示个人版 1 个月报价为 19.90 元（划线价 39.90 元），未下单或付费。报价、优惠期限和超额用量费用以购买页为准。小程序的“体验版分发”与云开发的“微信体验版套餐”是不同概念。
 
@@ -14,9 +20,9 @@
 
 控制台“通过代码包创建 → 普通云函数”提供 Node.js 20.19，已准备 `artifacts/deploy/imgSecCheck-node20.zip`（包含本地安装的完整依赖，未提交到 Git），供确定费用方案后部署。使用该包时关闭自动安装依赖，执行方法为 `index.main`，再配置本文列出的变量、权限和触发器。创建页面未提交，尚未创建替代函数。
 
-云存储目前为空，仍保留平台默认的“仅创建者及管理员可读写”规则；尚未应用本文的目录限制规则或生命周期策略。HTTP 网关默认域名已存在，但无回调路由，平台标注默认域名仅供开发测试。微信消息推送回调、密钥和真实审核尚未接通。服务端 `ready` 保持关闭，图片不能以“检测通过”的状态进入处理或保存流程；不要通过本地开关、模拟 `pass` 或关闭检查来代替配置。
+停用前云存储为空，仍保留平台默认的“仅创建者及管理员可读写”规则；未应用本文的目录限制规则或生命周期策略。HTTP 网关默认域名已存在，但无回调路由，平台标注默认域名仅供开发测试。微信消息推送回调、密钥和真实审核未接通。服务端 `ready` 保持关闭；恢复云方案时不能把配置错误解释为审核通过。
 
-本地测试验证状态流转、错误处理、验签和清理逻辑。模拟接口通过不等于微信真实接口通过。上线验收必须完成本文最后的真实联调步骤。
+云模块的本地测试验证状态流转、错误处理、验签和清理逻辑。模拟接口通过不等于微信真实接口通过。恢复云审核后必须完成本文最后的真实联调步骤。
 
 ## 检测流程与数据
 
@@ -32,7 +38,7 @@
 2. 在该环境创建 `lightpic_safety_tasks` 和 `lightpic_safety_callbacks` 集合，配置下节的数据库与存储规则。不要依赖客户端首次访问自动创建集合。
 3. 部署 `cloudfunctions/imgSecCheck`，使用云端安装依赖。云函数需拥有 `security.mediaCheckAsync` 和 `security.msgSecCheck` 的云调用权限；核对同目录 `config.json` 中的 `permissions.openapi`。如果平台提示此 AppID 无调用资格或权限，先在微信后台解决资格与权限问题，不要回退到默认通过。
 4. 在云函数环境变量中配置下表值。先保持服务就绪开关为 `false`；HTTP 回调配置和 GET 地址校验通过后设为 `true`，再进行真实联调。联调失败应设回 `false`，排除问题后再启用，不在失败状态发布小程序。
-5. 把实际环境 ID 写入 `miniprogram/config/content-safety.js` 的 `env`。`functionName` 保持 `imgSecCheck`。重新编译小程序，确认客户端环境、云函数环境和消息推送绑定的是同一环境。
+5. 重新设计并恢复客户端云审核接入（App 初始化、页面调用及相册检查契约），把实际环境 ID 写入 `miniprogram/config/content-safety.js` 的 `env`，同步实际部署函数名。当前页面的本地检查不会因填写配置自动切回云审核。重新编译，确认客户端、云函数和消息推送绑定的是同一环境，并重新验收。
 
 依赖修复要求完整上传函数目录中的 `vendor/`、`.npmrc`、`package.json` 和 `package-lock.json`。使用 Node.js 18 或更新运行时、npm 9 或更新安装器；`.npmrc` 开启 `install-links=true` 与 `engine-strict=true`，避免云端安装遗漏替换或留下本地符号链接。若云端安装器过旧，应先升级构建环境，或用支持的 Node/npm 执行 `npm ci --omit=dev --ignore-scripts --install-links` 后选择上传本地依赖。不要关闭版本检查或删除 overrides。详见 [服务端依赖替换说明](../cloudfunctions/imgSecCheck/vendor/README.md)。
 
@@ -148,7 +154,7 @@ CloudBase 存储规则中 `resource.openid` 为文件创建者，`auth.openid` �
 
 `npm run check:cloud` 使用真实云调用创建并立即取消一个空任务，不上传图片；配置未就绪时以非零退出码报告错误。成功只代表任务准备与取消可用，不代表审核回调或相册已通过。运行前须启动微信自动化服务，并确保没有测试替身。
 
-`npm run test:release` 已适配已填写云环境的项目：在自动化进程中隔离云调用、禁止云上传和云删除，再验证客户端阻断及真实 Canvas 导出，结束后恢复所有替身。它不访问真实内容审核接口。`scripts/wechat-content-safety-smoke.js` 仍仅适用于 `env` 为空的测试项目，不能直接在当前配置下运行。真实联调需等待真实审核结果后再继续生成和保存。
+`npm run test:release` 当前验证纯本地导入、文件检查和真实 Canvas 导出，拦截并断言没有云或网络调用，结束后恢复测试替身。旧“未配置云时阻断页面”脚本已移除，因为它不再符合产品行为。恢复云方案时需另做真实审核联调，不得沿用纯本地测试报告作为审核通过证据。
 
 ## 官方依据
 

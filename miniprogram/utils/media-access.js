@@ -74,7 +74,7 @@ async function recoverPermission(system, options) {
 
 async function saveImages(images, options = {}) {
   active(options);
-  options.assertApproved(images);
+  options.assertReady(images);
   const settings = await albumSetting(options);
   active(options);
   const recovered = new Set();
@@ -90,8 +90,8 @@ async function saveImages(images, options = {}) {
   for (const image of images) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       active(options);
-      // Permission dialogs may outlive an approval, so recheck before every native write.
-      options.assertApproved([image]);
+      // A permission dialog can outlive the selected result, so recheck before each write.
+      options.assertReady([image]);
       try {
         await call('saveImageToPhotosAlbum', { filePath: image.path });
         saved += 1;

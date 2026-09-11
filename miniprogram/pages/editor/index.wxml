@@ -9,8 +9,8 @@
 <view class="editor-body">
   <view wx:if="{{importStatus}}" class="safety-status {{importStatus === 'failed' ? 'safety-failed' : ''}}">
     <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#137d68" /></view>
-    <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检测</button>
-    <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving}}">重新检测</button>
+    <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检查</button>
+    <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving}}">重新检查</button>
   </view>
   <view wx:if="{{!active}}" class="empty-state">
     <image class="empty-photo" src="/images/sample.jpg" mode="aspectFill" />
@@ -134,7 +134,7 @@
 
 <view class="bottom-bar" wx:if="{{active}}">
   <view wx:if="{{busy}}" class="progress-row"><view><text>{{progressLabel}}</text><progress percent="{{progress}}" stroke-width="3" activeColor="#137d68" /></view><button bindtap="cancelProcess">取消</button></view>
-  <block wx:else><view class="bottom-info"><text>{{results.length ? '图片已生成' : (tool === 'crop' || tool === 'grid' ? '当前图片' : images.length + ' 张图片')}}</text><text class="bottom-caption">{{importing ? importLabel : (results.length ? resultSummary : '原图已检测')}}</text></view>
+  <block wx:else><view class="bottom-info"><text>{{results.length ? '图片已生成' : (tool === 'crop' || tool === 'grid' ? '当前图片' : images.length + ' 张图片')}}</text><text class="bottom-caption">{{importing ? importLabel : (results.length ? resultSummary : '图片检查完成')}}</text></view>
     <button wx:if="{{results.length}}" class="primary export-button" bindtap="saveResults" loading="{{saving}}" disabled="{{saving || importing}}"><image src="/images/ui/download-white.svg" />{{results.length > 1 ? '保存全部' : '保存到相册'}}</button>
     <button wx:else class="primary export-button" bindtap="process" disabled="{{importing || saving}}"><image src="/images/ui/sparkles-white.svg" />生成图片</button>
   </block>

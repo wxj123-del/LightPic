@@ -15,7 +15,7 @@ function setup() {
     chooseMedia: (args) => args.success({ tempFiles: [{ tempFilePath: '/selected.jpg' }] }),
   };
   const media = loadMedia(wx);
-  const options = { isActive: () => state.active, assertApproved() {} };
+  const options = { isActive: () => state.active, assertReady() {} };
   return { media, wx, calls, state, options };
 }
 const images = [{ path: '/one.jpg' }, { path: '/two.jpg' }];
@@ -120,7 +120,7 @@ test('approval expires during settings without writing an image', async () => {
   const f = setup(); f.state.album = false; let valid = true;
   const open = f.wx.openSetting;
   f.wx.openSetting = (args) => { valid = false; open(args); };
-  f.options.assertApproved = () => { if (!valid) throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
+  f.options.assertReady = () => { if (!valid) throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
   await assert.rejects(f.media.saveImages(images, f.options), (error) => error.code === 'UNVERIFIED' && !error.mediaAccess);
   assert.ok(!f.calls.includes('/one.jpg'));
 });
