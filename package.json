@@ -11,7 +11,8 @@
     "test:safety-ui": "node scripts/wechat-content-safety-smoke.js",
     "test:release": "node scripts/wechat-release-smoke.js",
     "test:server-deps": "node --test tests/server-dependencies.cjs",
-    "test:album-ui": "node scripts/wechat-album-smoke.js"
+    "test:album-ui": "node scripts/wechat-album-smoke.js",
+    "check:cloud": "node scripts/wechat-cloud-check.js"
   },
   "devDependencies": {
     "lucide-static": "^0.468.0",

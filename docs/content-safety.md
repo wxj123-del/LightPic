@@ -2,9 +2,17 @@
 
 ## 当前交付状态
 
-2026-09-11 状态：用户已开通云环境，CLI 只读查询确认环境 ID 为 `cloud1-d0g00axui0c1236a1`；该环境的云函数列表为空。尚未部署审核函数、配置消息回调或调用真实内容安全接口。小程序 AppID 为 `wx92141185bc34c7b2`。
+2026-09-11 状态：云环境为 `cloud1-d0g00axui0c1236a1`，小程序 AppID 为 `wx92141185bc34c7b2`。`imgSecCheck` 已通过微信开发者工具 CLI 部署，上传的是本地 `npm ci --omit=dev --ignore-scripts --install-links` 安装后的完整依赖，压缩包为 7.4 MB。客户端已填写该环境 ID，真实 `prepare` 云调用返回 `NOT_CONFIGURED`，没有上传测试图片或调用微信内容审核接口。
 
-`miniprogram/config/content-safety.js` 中 `env` 默认留空。此时检测入口提示服务尚未配置，图片不能以“检测通过”的状态进入处理或保存流程。这是预期的阻断行为；不要通过本地开关、模拟 `pass` 或关闭检查来代替上线配置。
+已在控制台配置 `LIGHTPIC_APPID`、`LIGHTPIC_ENV_ID`、`LIGHTPIC_SAFETY_READY=false`，并保存每 5 分钟运行的 `contentSafetyCleanup` 触发器。已创建两个 `ADMINONLY` 集合；任务集合有 `expiresAt`、`traceId`、`status_cleaned`（`status`、`cleaned` 升序）普通索引，回执集合有 `expiresAt` 普通索引。触发器尚未完成真实清理验收；回调密钥未配置时，清理入口也保持阻断。
+
+当前阻塞：环境使用“微信体验版”套餐，函数执行超时被锁定为 3 秒；选择自定义存储规则时，控制台要求升级到个人版或更高套餐。2026-09-11 控制台显示个人版 1 个月报价为 19.90 元（划线价 39.90 元），未下单或付费。报价、优惠期限和超额用量费用以购买页为准。小程序的“体验版分发”与云开发的“微信体验版套餐”是不同概念。
+
+此外，微信 CLI 自动创建的函数运行环境为 `Nodejs16.13`，控制台明确不支持原地修改运行环境。它能返回当前的配置错误，但不符合本项目 Node.js >=18 的部署要求；后续应使用支持的运行时创建替代函数，并同步更新客户端函数名及部署步骤。不要仅因函数状态为 `Active` 就认定可以上线。
+
+控制台“通过代码包创建 → 普通云函数”提供 Node.js 20.19，已准备 `artifacts/deploy/imgSecCheck-node20.zip`（包含本地安装的完整依赖，未提交到 Git），供确定费用方案后部署。使用该包时关闭自动安装依赖，执行方法为 `index.main`，再配置本文列出的变量、权限和触发器。创建页面未提交，尚未创建替代函数。
+
+云存储目前为空，仍保留平台默认的“仅创建者及管理员可读写”规则；尚未应用本文的目录限制规则或生命周期策略。HTTP 网关默认域名已存在，但无回调路由，平台标注默认域名仅供开发测试。微信消息推送回调、密钥和真实审核尚未接通。服务端 `ready` 保持关闭，图片不能以“检测通过”的状态进入处理或保存流程；不要通过本地开关、模拟 `pass` 或关闭检查来代替配置。
 
 本地测试验证状态流转、错误处理、验签和清理逻辑。模拟接口通过不等于微信真实接口通过。上线验收必须完成本文最后的真实联调步骤。
 
@@ -18,7 +26,7 @@
 
 ## 开通环境与部署函数
 
-1. 使用该小程序的管理员或具有云开发权限的开发者账号，在微信开发者工具打开本项目并开通云开发。选择要承载此小程序的环境，记录实际环境 ID；检查套餐、存储和调用额度。本文不提供或假设环境 ID。
+1. 使用该小程序的管理员或具有云开发权限的开发者账号，选择要承载此小程序的云环境，检查套餐、存储和调用额度。当前环境 ID 已在本文顶部核实；免费体验套餐不能提供本方案预定的全部配置，不要直接购买升级而未取得费用授权。
 2. 在该环境创建 `lightpic_safety_tasks` 和 `lightpic_safety_callbacks` 集合，配置下节的数据库与存储规则。不要依赖客户端首次访问自动创建集合。
 3. 部署 `cloudfunctions/imgSecCheck`，使用云端安装依赖。云函数需拥有 `security.mediaCheckAsync` 和 `security.msgSecCheck` 的云调用权限；核对同目录 `config.json` 中的 `permissions.openapi`。如果平台提示此 AppID 无调用资格或权限，先在微信后台解决资格与权限问题，不要回退到默认通过。
 4. 在云函数环境变量中配置下表值。先保持服务就绪开关为 `false`；HTTP 回调配置和 GET 地址校验通过后设为 `true`，再进行真实联调。联调失败应设回 `false`，排除问题后再启用，不在失败状态发布小程序。
@@ -47,13 +55,12 @@ Token 和 EncodingAESKey 不写入小程序代码、Git、日志、截图或聊�
 /Applications/wechatwebdevtools.app/Contents/MacOS/cli cloud env list --project /Users/von/wxj/WeChatProjects/LightPic
 ```
 
-取得实际环境 ID 后，可在开发者工具右键 `imgSecCheck` 选择上传并部署、云端安装依赖。以下为等价的部署命令模板，本文编写时未执行：
+后续部署前先在控制台创建满足运行时要求的函数；微信 CLI 自动创建函数会使用 Node.js 16.13 和 3 秒超时。以下仅为代码上传模板，不会替你配置运行时、环境变量、触发器、数据库或回调。当前部署选择上传本地依赖，避免云端安装器版本不满足要求：
 
 ```sh
 /Applications/wechatwebdevtools.app/Contents/MacOS/cli cloud functions deploy \
   --env '<实际环境ID>' \
   --names imgSecCheck \
-  --remote-npm-install \
   --project /Users/von/wxj/WeChatProjects/LightPic
 ```
 
@@ -137,7 +144,9 @@ CloudBase 存储规则中 `resource.openid` 为文件创建者，`auth.openid` �
 
 本地 mock 覆盖 `review`、`risky`、异常、超时、重复回调、非法签名和跨用户访问等分支。真实上线记录应另记环境 ID、函数版本、良性样本的 `trace_id`、回调时间、最终状态和清理结果，并注明是否已在真机验证相册权限。不要将本地 mock 相册保存描述为真机保存通过。
 
-`scripts/wechat-content-safety-smoke.js` 仅验证 `env` 为空时的真实客户端阻断路径，不上传图片到云端；它会拒绝在已配置环境时运行。原来的图片处理 smoke 脚本假设可以立即导入示例，尚未适配异步审核，不应在本次功能下视为无需云配置即可运行的完整验证。真实联调需等待审核结果后再继续生成和保存。
+`npm run check:cloud` 使用真实云调用创建并立即取消一个空任务，不上传图片；配置未就绪时以非零退出码报告错误。成功只代表任务准备与取消可用，不代表审核回调或相册已通过。运行前须启动微信自动化服务，并确保没有测试替身。
+
+`npm run test:release` 已适配已填写云环境的项目：在自动化进程中隔离云调用、禁止云上传和云删除，再验证客户端阻断及真实 Canvas 导出，结束后恢复所有替身。它不访问真实内容审核接口。`scripts/wechat-content-safety-smoke.js` 仍仅适用于 `env` 为空的测试项目，不能直接在当前配置下运行。真实联调需等待真实审核结果后再继续生成和保存。
 
 ## 官方依据
 

@@ -3,7 +3,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const automator = require('miniprogram-automator');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
-const config = require('../miniprogram/config/content-safety');
 
 const output = path.resolve(__dirname, '../artifacts/release-check');
 const endpoint = process.env.WECHAT_AUTOMATION_ENDPOINT || 'ws://127.0.0.1:9420';
@@ -13,17 +12,23 @@ const errors = [];
 async function restore() {
   await app.evaluate(() => {
     const state = getApp().__releaseSmoke;
-    if (!state) return;
     for (const page of getCurrentPages()) {
       for (const key of ['_signal', '_importSignal', '_checkSignal']) {
         if (page[key]) page[key].aborted = true;
       }
     }
-    Object.assign(state.safety, state.originalSafety);
-    Object.assign(state.history, state.originalHistory);
-    wx.saveImageToPhotosAlbum = state.originalAlbum;
-    wx.getSetting = state.originalSetting;
-    delete getApp().__releaseSmoke;
+    if (state) {
+      Object.assign(state.safety, state.originalSafety);
+      Object.assign(state.history, state.originalHistory);
+      wx.saveImageToPhotosAlbum = state.originalAlbum;
+      wx.getSetting = state.originalSetting;
+      delete getApp().__releaseSmoke;
+    }
+    const cloudState = getApp().__releaseCloud;
+    if (cloudState) {
+      Object.assign(wx.cloud, cloudState.original);
+      delete getApp().__releaseCloud;
+    }
   });
 }
 
@@ -59,17 +64,26 @@ async function generate(page, count) {
   return outputs;
 }
 async function main() {
-  assert.equal(config.env, '', 'This local regression script must not use a deployed environment');
   fs.mkdirSync(output, { recursive: true });
   app = await automator.connect({ wsEndpoint: endpoint });
   console.log('automation connected');
   await restore();
+  // Keep local rendering tests isolated even when the app has a real cloud environment.
+  await app.evaluate(() => {
+    const state = getApp().__releaseCloud = {
+      original: { callFunction: wx.cloud.callFunction, uploadFile: wx.cloud.uploadFile, deleteFile: wx.cloud.deleteFile },
+      uploads: 0,
+    };
+    wx.cloud.callFunction = (options) => options.success({ result: { status: 'error', code: 'NOT_CONFIGURED' } });
+    wx.cloud.uploadFile = () => { state.uploads += 1; throw new Error('Cloud uploads are forbidden in local regression'); };
+    wx.cloud.deleteFile = () => { throw new Error('Cloud deletion is forbidden in local regression'); };
+  });
   app.on('exception', (error) => errors.push(error));
   let page = await app.reLaunch('/pages/editor/index?demo=1');
   await until(async () => (await page.data('importStatus')) === 'failed' && !(await page.data('importing')), 'unconfigured safety gate');
   assert.match(await page.data('importError'), /尚未配置/);
   assert.equal((await page.data('images')).length, 0);
-  console.log('unconfigured safety gate: verified');
+  console.log('unconfigured safety gate: verified with isolated cloud transport');
   // Only the automation process installs these substitutes. Nothing is added to production code.
   await app.evaluate(() => {
     const safety = require('utils/content-safety.js');
@@ -140,6 +154,7 @@ async function main() {
     return { imageChecks: s.imageChecks, textChecks: s.textChecks, albumCalls: s.albumCalls, historyCalls: s.historyCalls };
   });
   report.exceptions = errors;
+  assert.equal(await app.evaluate(() => getApp().__releaseCloud.uploads), 0, 'local regression must not upload images');
   assert.equal(errors.length, 0, JSON.stringify(errors));
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }
