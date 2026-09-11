@@ -2,6 +2,8 @@
 
 ## 当前交付状态
 
+用户已要求零成本：客户端 `env` 已清空，不再初始化或调用云服务；控制台中的定时触发器已移除，服务端 `LIGHTPIC_SAFETY_READY` 仍为 `false`。本地 `config.json` 的触发器列表同步置空，避免下次部署重新开启。未购买任何套餐，未删除云函数、数据库或文件。以下为此前部署记录；纯本地处理是否暂缓自动合规审核仍待用户明确，当前客户端继续阻止未经审核的图片进入处理流程。
+
 2026-09-11 状态：云环境为 `cloud1-d0g00axui0c1236a1`，小程序 AppID 为 `wx92141185bc34c7b2`。`imgSecCheck` 已通过微信开发者工具 CLI 部署，上传的是本地 `npm ci --omit=dev --ignore-scripts --install-links` 安装后的完整依赖，压缩包为 7.4 MB。客户端已填写该环境 ID，真实 `prepare` 云调用返回 `NOT_CONFIGURED`，没有上传测试图片或调用微信内容审核接口。
 
 已在控制台配置 `LIGHTPIC_APPID`、`LIGHTPIC_ENV_ID`、`LIGHTPIC_SAFETY_READY=false`，并保存每 5 分钟运行的 `contentSafetyCleanup` 触发器。已创建两个 `ADMINONLY` 集合；任务集合有 `expiresAt`、`traceId`、`status_cleaned`（`status`、`cleaned` 升序）普通索引，回执集合有 `expiresAt` 普通索引。触发器尚未完成真实清理验收；回调密钥未配置时，清理入口也保持阻断。
@@ -124,7 +126,7 @@ CloudBase 存储规则中 `resource.openid` 为文件创建者，`auth.openid` �
 
 状态 `reject` 对应违规风险结果，`review` 对应需复核，`error` 对应检测或配置失败。可诊断的 `code` 包括 `NOT_CONFIGURED`、`UNAUTHORIZED`、`INVALID_INPUT`、`NOT_FOUND`、`INVALID_FILE`、`TOO_LARGE`、`INVALID_IMAGE`、`TIMEOUT`、`CANCELLED`、`DOWNLOAD_FAILED` 和 `SERVICE_ERROR`。错误不是通过；客户端对终态失败重新发起任务，对仍在审核中的前台超时继续使用原任务。
 
-部署时必须同步启用 `config.json` 中名为 `contentSafetyCleanup` 的定时触发器，每 5 分钟运行一次，检查控制台中触发器已存在且有成功执行日志。函数收到终态结果后立即删除云文件；取消、过期、未能删除的终态文件和过期回执由清理任务处理。单次清理有限额，删除失败保留待重试状态。
+未来重新启用云审核时，须先恢复名为 `contentSafetyCleanup` 的定时触发器（`type: timer`，表达式 `0 */5 * * * * *`），每 5 分钟运行一次，并检查成功执行日志。零成本方案下已移除该触发器，不能直接启用服务端 `ready`。函数收到终态结果后立即删除云文件；取消、过期、未能删除的终态文件和过期回执由清理任务处理。单次清理有限额，删除失败保留待重试状态。
 
 另为云存储 `moderation/` 前缀配置 1 天后删除的生命周期规则，兜底处理“客户端上传成功但断线，服务端未收到 fileID”的孤儿文件。生命周期配置是实际部署步骤，代码本身不会自动替操作者创建存储规则。删除策略会清除用户为本次检测上传的临时副本，不应作用于其他目录。未启用定时清理与生命周期规则前，不应把客户端提示中的“自动清理”视为已完成部署能力。
 
