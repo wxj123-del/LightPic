@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
 const output = path.resolve(__dirname, '../artifacts/release-check');
@@ -69,7 +69,8 @@ async function main() {
   app = await automator.connect({ wsEndpoint: endpoint });
   console.log('automation connected');
   await restore();
-  // Every network attempt is a regression in the local-only processing flow.
+  console.log('previous substitutes restored');
+  // Moderation is simulated; image rendering must still remain local.
   await app.evaluate(() => {
     const state = getApp().__releaseCloud = {
       original: {}, network: {}, calls: [],
@@ -84,12 +85,13 @@ async function main() {
     }
   });
   app.on('exception', (error) => errors.push(error));
+  console.log('network guard installed; importing demo');
   let page = await app.reLaunch('/pages/editor/index?demo=1');
   await until(async () => !(await page.data('importing')), 'local image import');
   assert.equal(await page.data('importError'), '');
   assert.equal((await page.data('images')).length, 1);
-  assert.equal(require('../miniprogram/config/content-safety').env, '');
-  console.log('local image import: verified without a cloud environment');
+  assert.ok(require('../miniprogram/config/content-safety').env);
+  console.log('image import: real file validation with simulated content moderation');
   // Only the automation process installs these substitutes. Nothing is added to production code.
   await app.evaluate(() => {
     const imageCheck = require('utils/local-image-check.js');
@@ -109,12 +111,12 @@ async function main() {
     wx.saveImageToPhotosAlbum = (options) => { state.albumCalls += 1; options.success({}); };
   });
   const system = await app.systemInfo();
-  const report = { testedAt: new Date().toISOString(), system, validation: 'Real local file checks and Canvas export. No content moderation. Album writes and history persistence are simulated.', tools: {}, workflows: {} };
+  const report = { testedAt: new Date().toISOString(), system, validation: 'Real local file checks and Canvas export. Content moderation, album writes and history persistence are simulated. This is not evidence of real WeChat moderation.', tools: {}, workflows: {} };
   const home = await app.reLaunch('/pages/index/index');
   await until(async () => !!await home.$('.brand-logo'), 'home logo');
   const logo = await app.evaluate(() => new Promise((resolve, reject) => wx.getImageInfo({ src: '/images/logo.png', success: resolve, fail: reject })));
   assert.equal(logo.width, 256); assert.equal(logo.height, 256);
-  assert.equal((await home.$$('.tool')).length, 8);
+  assert.equal((await home.$$('.tool')).length, 12);
   await app.screenshot({ path: path.join(output, `home-${system.windowWidth}.png`) });
   for (const tool of ['compress', 'crop', 'resize', 'convert', 'watermark', 'collage', 'grid', 'pixelate']) {
     console.log(`${tool}: starting`);
@@ -171,5 +173,5 @@ main().catch((error) => { console.error(error.stack || error); process.exitCode 
   } catch (error) {
     console.error('Automation cleanup failed; recompile the mini program before manual testing:', error.message);
     process.exitCode = 1;
-  } finally { app.disconnect(); }
+  } finally { await app.disconnect(); }
 });

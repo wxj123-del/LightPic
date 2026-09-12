@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 
 const output = path.resolve(__dirname, '../artifacts/album-check');
 let app;
@@ -47,7 +47,7 @@ async function main() {
       wx.getImageInfo({ src: args.filePath, success: () => { state.saves += 1; args.success({}); }, fail: args.fail });
     };
   });
-  const report = { testedAt: new Date().toISOString(), verification: 'Real local image checks; simulated permission APIs and album writes. No cloud content moderation.', pages: {} };
+  const report = { testedAt: new Date().toISOString(), verification: 'Real local image checks; content moderation, permission APIs and album writes are simulated.', pages: {} };
   for (const name of ['editor', 'workflow', 'history']) {
     const page = await app.reLaunch(`/pages/${name}/index`);
     if (name === 'history') {
@@ -101,5 +101,5 @@ main().catch((error) => { console.error(error.stack || error); process.exitCode 
   if (!app) return;
   try { await restore(); await app.reLaunch('/pages/index/index'); }
   catch (error) { console.error('Recompile before manual testing; cleanup failed:', error.message); process.exitCode = 1; }
-  finally { app.disconnect(); }
+  finally { await app.disconnect(); }
 });

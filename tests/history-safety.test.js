@@ -16,7 +16,7 @@ function setup(check) {
   let definition;
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/history/index'), 'utf8'), {
     Page: (page) => { definition = page; },
-    require: (name) => name.includes('media-access') ? media : name.includes('local-image-check') ? {
+    require: (name) => name.includes('media-access') ? media : name.includes('image-safety') ? {
       checkImages: async (...args) => { calls.push('check'); if (check) await check(...args); },
       assertReady: () => calls.push('approved'),
     } : name.includes('image-engine') ? { getImageInfo: async () => image } : {},

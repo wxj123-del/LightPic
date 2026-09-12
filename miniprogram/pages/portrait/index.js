@@ -1,7 +1,7 @@
 const engine = require('../../utils/image-engine');
 const masks = require('../../utils/portrait-mask');
 const { availability, PortraitInference } = require('../../utils/portrait-inference');
-const check = require('../../utils/local-image-check');
+const check = require('../../utils/image-safety');
 const media = require('../../utils/media-access');
 const history = require('../../utils/history');
 const failure = (message, code) => Object.assign(new Error(message), { code });
@@ -13,7 +13,7 @@ Page({
     supported: false, supportReason: '', width: 0, height: 0, zoom: 100,
     tool: 'move', brush: 20, comparing: false, canUndo: false, canRedo: false,
     backgrounds: [{ id: '', name: '透明' }, { id: '#ffffff', name: '白色' }, { id: '#438edb', name: '蓝色' }, { id: '#d9363e', name: '红色' }],
-    background: '', result: null,
+    background: '', result: null, localMode: false,
   },
   onLoad(query = {}) {
     this._ready = new Promise((resolve, reject) => { this._resolveReady = resolve; this._rejectReady = reject; }); this._ready.catch(() => {});
@@ -67,10 +67,12 @@ Page({
     this.setData({ busy: true, error: '', progress: '正在读取图片' });
     try {
       const source = await engine.getImageInfo(path); this.active(signal);
-      await check.checkImages([source], { signal }); this.active(signal); await this._ready; this.active(signal);
+      const checkMode = await check.checkImages([source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+        if (!this._gone && !signal.aborted) this.setData({ progress: label });
+      } }); this.active(signal); await this._ready; this.active(signal);
       const raster = await engine.readPortraitRaster(this._work, source, signal); this.active(signal);
       this.invalidate(); this._raster = raster; this._editor = null; this._metrics = null;
-      this.setData({ source, hasMask: false, maskOrigin: '', width: raster.width, height: raster.height,
+      this.setData({ source, hasMask: false, maskOrigin: '', width: raster.width, height: raster.height, localMode: checkMode === 'local-mode',
         canUndo: false, canRedo: false, comparing: false, tool: 'move' });
       this.updateComposite(); this.measureCanvas();
     } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
@@ -84,7 +86,11 @@ Page({
     this.setData({ busy: true, error: '', progress: '正在准备人像' });
     try {
       const support = availability(); if (!support.supported) throw failure(support.reason, 'INFERENCE_UNSUPPORTED');
-      check.assertReady([this.data.source]);
+      const checkMode = await check.checkImages([this.data.source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+        if (!this._gone && !signal.aborted) this.setData({ progress: label });
+      } });
+      this.active(signal); check.assertReady([this.data.source], { allowLocalProcessing: true });
+      this.setData({ localMode: checkMode === 'local-mode' });
       if (this._editor) {
         const answer = await new Promise((resolve, reject) => wx.showModal({ title: '重新自动抠图？', content: '将替换当前手动修补的结果。', success: resolve, fail: reject }));
         this.active(signal); if (!answer.confirm) return;
@@ -241,9 +247,12 @@ Page({
         const image = ctx.createImageData(raster.width, raster.height); image.data.set(pixels); ctx.putImageData(image, 0, 0);
       }, signal);
       this.active(signal); output.label = this.data.background ? '人像换底' : '透明人像';
-      await check.checkImages([output], { signal }); this.active(signal); check.assertReady([output]);
-      this.invalidate(); accepted = true; this.setData({ result: output });
-      try { await history.addHistory([output], 'portrait'); }
+      const checkMode = await check.checkImages([output], { signal, allowLocalProcessing: true, sources: [this.data.source], onProgress: ({ label }) => {
+        if (!this._gone && !signal.aborted) this.setData({ progress: label });
+      } }); this.active(signal); check.assertReady([output], { allowLocalProcessing: true });
+      const localMode = checkMode === 'local-mode';
+      this.invalidate(); accepted = true; this.setData({ result: output, localMode });
+      try { check.assertReady([output]); await history.addHistory([output], 'portrait'); }
       catch (_) { this.showError(new Error('历史保存失败，图片仍可保存或分享')); }
       if (!this._gone) wx.pageScrollTo({ selector: '#portraitResult', duration: 150 });
     } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
@@ -252,12 +261,13 @@ Page({
       if (!this._gone) this.setData({ busy: false, progress: '' }); else this.cleanup(this.data.result);
     }
   },
-  previewResult() { if (!this.locked() && this.data.result) wx.previewImage({ urls: [this.data.result.path] }); },
+  previewResult() { if (!this.locked() && this.data.result) wx.previewImage({ urls: [this.data.result.path], showmenu: false }); },
   async saveResult() {
     if (this.locked() || !this.data.result) return;
     this.setData({ saving: true, error: '' });
     try {
-      await media.saveImages([this.data.result], { isActive: () => !this._gone, assertReady: check.assertReady });
+      await media.saveImages([this.data.result], { isActive: () => !this._gone, assertReady: check.assertReady,
+        onLocalMode: () => this.setData({ localMode: true }) });
       if (!this._gone) wx.showToast({ title: '已保存到相册', icon: 'success' });
     } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
     finally { if (!this._gone) this.setData({ saving: false }); else this.cleanup(this.data.result); }
@@ -265,9 +275,10 @@ Page({
   async shareResult() {
     if (this.locked() || !this.data.result) return;
     this.setData({ sharing: true, error: '' });
-    try { await media.shareImage(this.data.result, { isActive: () => !this._gone, assertReady: check.assertReady }); }
+    try { await media.shareImage(this.data.result, { isActive: () => !this._gone, assertReady: check.assertReady,
+      onLocalMode: () => this.setData({ localMode: true }) }); }
     catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
     finally { if (!this._gone) this.setData({ sharing: false }); else this.cleanup(this.data.result); }
   },
-  onShareAppMessage() { return { title: 'LightPic Tool · 人像抠图', path: '/pages/portrait/index' }; },
+  onShareAppMessage() { return { title: 'LightPic Tool · 人像抠图', path: '/pages/portrait/index', imageUrl: '/images/logo.png' }; },
 });

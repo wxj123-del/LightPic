@@ -8,3 +8,4 @@ button[loading] { opacity: .75; }
 .icon { width: 20px; height: 20px; flex-shrink: 0; }
 .primary { background: #137d68; color: #fff; font-weight: 600; }
 .muted { color: #758078; }
+.local-mode-notice { padding: 10px 0; color: #765b16; font-size: 13px; line-height: 1.6; overflow-wrap: break-word; }

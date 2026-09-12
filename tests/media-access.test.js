@@ -14,11 +14,52 @@ function setup() {
     saveImageToPhotosAlbum: (args) => { calls.push(args.filePath); args.success({}); },
     chooseMedia: (args) => args.success({ tempFiles: [{ tempFilePath: '/selected.jpg' }] }),
   };
-  const media = loadMedia(wx);
+  const safety = { assertReady() {}, async checkImages() { throw Object.assign(new Error('not approved'), { code: 'UNVERIFIED' }); } };
+  const media = loadMedia(wx, safety);
   const options = { isActive: () => state.active, assertReady() {} };
-  return { media, wx, calls, state, options };
+  return { media, wx, calls, state, options, safety };
 }
 const images = [{ path: '/one.jpg' }, { path: '/two.jpg' }];
+
+test('expired approval is renewed before saving, and renewal alone cannot bypass the final assertion', async () => {
+  const f = setup(); let valid = false;
+  f.safety.assertReady = () => { if (!valid) throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
+  f.safety.checkImages = async () => { f.calls.push('moderation'); valid = true; };
+  await f.media.saveImages(images, f.options);
+  assert.deepEqual(f.calls, ['moderation', '/one.jpg', '/two.jpg']);
+  valid = false; f.calls.length = 0;
+  f.safety.checkImages = async () => { f.calls.push('still-pending'); };
+  await assert.rejects(f.media.saveImages(images, f.options), { code: 'UNVERIFIED' });
+  assert.deepEqual(f.calls, ['still-pending']);
+});
+
+test('leaving while renewing approval cancels export and exposes an aborted signal', async () => {
+  const f = setup(); let signal;
+  f.safety.assertReady = () => { throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
+  f.safety.checkImages = async (_, options) => { signal = options.signal; f.state.active = false; };
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'CANCELLED' });
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an optional page check cannot bypass the central approval gate for saving or sharing', async () => {
+  const f = setup();
+  f.safety.assertReady = () => { throw Object.assign(new Error('review pending'), { code: 'UNVERIFIED' }); };
+  f.wx.showShareImageMenu = () => f.calls.push('share');
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'UNVERIFIED' });
+  await assert.rejects(f.media.saveImages(images, f.options), { code: 'UNVERIFIED' });
+  assert.deepEqual(f.calls, []);
+});
+
+test('approval expiring while album permissions are open prevents the native write', async () => {
+  const f = setup(); f.state.album = false;
+  f.wx.openSetting = (args) => {
+    f.safety.assertReady = () => { throw Object.assign(new Error('expired'), { code: 'UNVERIFIED' }); };
+    args.success({ authSetting: { 'scope.writePhotosAlbum': true } });
+  };
+  await assert.rejects(f.media.saveImages(images, f.options), { code: 'UNVERIFIED' });
+  assert.deepEqual(f.calls, ['prompt']);
+});
 
 test('image sharing opens the native menu with the local file and never needs album permission', async () => {
   const f = setup(); f.state.album = false; f.state.system = 'denied';

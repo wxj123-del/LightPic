@@ -1,13 +1,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 const crypto = require('node:crypto');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const directory = path.resolve(__dirname, `../artifacts/portrait-smoke${process.env.PORTRAIT_VIEWPORT ? '-' + process.env.PORTRAIT_VIEWPORT : ''}`);
 fs.mkdirSync(directory, { recursive: true });
 let mini; const errors = []; const report = { checks: [], outputs: [],
-  limitations: 'WeChat simulator cannot infer. Automatic postprocessing uses alpha from real desktop ONNX inference; album, sharing menu and history writes are mocked and restored. No messages are sent.' };
+  limitations: 'WeChat simulator cannot infer. Automatic postprocessing uses alpha from real desktop ONNX inference; moderation, album, sharing menu and history writes are mocked and restored. No messages are sent.' };
 const event = (dataset) => ({ currentTarget: { dataset } });
 async function until(check, label, timeout = 30000) {
   const deadline = Date.now() + timeout;

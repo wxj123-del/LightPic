@@ -15,7 +15,9 @@ function cancelled(signal) {
   if (signal && signal.aborted) throw failure('CANCELLED', '已取消内容检测');
 }
 function key(image) { return JSON.stringify([image.path, image.width, image.height, image.size]); }
+function expired() { return Number.isFinite(config.cloudExpiresAt) && config.cloudExpiresAt > 0 && Date.now() >= config.cloudExpiresAt; }
 function initialize() {
+  if (expired()) return false;
   if (initialized) return true;
   if (!config.env || typeof wx === 'undefined' || !wx.cloud) return false;
   try {
@@ -25,6 +27,7 @@ function initialize() {
   } catch (_) { return false; }
 }
 function requireCloud() {
+  if (expired()) throw failure('CLOUD_EXPIRED', '内容检测服务已到期');
   if (!initialize()) throw failure('UNAVAILABLE', '内容检测服务尚未配置，请联系开发者');
 }
 
@@ -62,6 +65,8 @@ function request(api, args, { signal, timeout = 20000, late } = {}) {
   });
 }
 async function call(action, data = {}, options = {}) {
+  // Cleanup remains allowed for tasks uploaded before the cutoff.
+  if (action !== 'abandon') requireCloud();
   const response = await request(wx.cloud.callFunction.bind(wx.cloud), {
     name: config.functionName, data: Object.assign({}, data, { action }),
   }, options);
@@ -76,7 +81,7 @@ async function consent(signal) {
   if (!consentRequest) {
     consentRequest = request(wx.showModal.bind(wx), {
       title: '内容安全检测',
-      content: '所选图片、生成的成品及水印文字将发送至微信内容安全服务进行合规检测。检测图片临时存储于云端，并安排自动清理。是否继续？',
+      content: '为防止违规内容传播，所选图片、生成的成品及水印文字将发送至微信内容安全服务检测。图片会临时存储在云端，检测结束或任务过期后清理。图片编辑仍在本机完成。是否同意？',
       confirmText: '同意检测', cancelText: '取消',
     }, { signal, timeout: 120000 }).then((answer) => {
       if (!answer.confirm) throw failure('CANCELLED', '已取消内容检测');
@@ -99,13 +104,13 @@ function isApproved(image) {
 }
 function assertApproved(images) {
   if (!Array.isArray(images) || !images.length || !images.every(isApproved)) {
-    throw failure('UNVERIFIED', '图片尚未通过内容检测或检测已过期，请重新选择图片检测');
+    throw failure('UNVERIFIED', '图片检测未完成或已过期，请重新检测后再保存或分享');
   }
 }
 function verdict(result) {
   if (result.status === 'pass') return true;
-  if (result.status === 'reject') throw failure('REJECTED', '内容未通过合规检测，请更换图片或修改水印');
-  if (result.status === 'review') throw failure('REVIEW', '内容需要进一步审核，暂时无法使用，请更换图片或修改水印');
+  if (result.status === 'reject') throw failure('REJECTED', '内容含违规信息，请更换图片或修改文字');
+  if (result.status === 'review') throw failure('REVIEW', '内容仍需审核，暂时无法保存或分享，请更换图片或修改文字');
   if (result.status === 'error') throw Object.assign(failure('UNAVAILABLE', result.code === 'NOT_CONFIGURED'
     ? '内容检测服务尚未配置完成，请联系开发者' : '内容检测失败，请重新检测；持续失败请联系开发者'), { terminal: true });
   if (!['ready', 'pending'].includes(result.status)) throw failure('UNAVAILABLE', '内容检测返回异常，请重新检测');
@@ -164,6 +169,7 @@ async function checkOne(image, { signal, onWaiting }) {
       }
       task = { taskId: prepared.taskId, expires: Date.now() + TASK_TTL };
       tasks.set(id, task);
+      requireCloud();
       const upload = await request(wx.cloud.uploadFile.bind(wx.cloud), { cloudPath: prepared.cloudPath, filePath: samplePath }, {
         signal, timeout: 45000, late: (result) => removeRemote(result && result.fileID),
       });
@@ -185,7 +191,7 @@ async function checkOne(image, { signal, onWaiting }) {
     remember(image);
     tasks.delete(id);
   } catch (error) {
-    if (task && (signal && signal.aborted || error.terminal || ['CANCELLED', 'REJECTED', 'REVIEW'].includes(error.code) || !task.fileID)) {
+    if (task && (signal && signal.aborted || error.terminal || ['CANCELLED', 'CLOUD_EXPIRED', 'REJECTED', 'REVIEW'].includes(error.code) || !task.fileID)) {
       tasks.delete(id);
       await abandon(task);
     }
@@ -207,7 +213,7 @@ async function checkImages(images, { signal, onProgress } = {}) {
     const notify = (label) => { if (onProgress) onProgress({ completed: i, total: images.length, label: `${label} ${i + 1}/${images.length}` }); };
     notify('检测图片');
     await checkOne(images[i], { signal, onWaiting: () => notify('等待微信审核') });
-    if (onProgress) onProgress({ completed: i + 1, total: images.length, label: `已通过检测 ${i + 1}/${images.length}` });
+    if (onProgress) onProgress({ completed: i + 1, total: images.length, label: `检测完成 ${i + 1}/${images.length}` });
   }
 }
 async function checkText(text, { signal } = {}) {

@@ -31,7 +31,7 @@ function setup() {
     require(name) {
       if (name.includes('image-engine')) return engine;
       if (name.includes('portrait-inference')) return { availability: () => support, PortraitInference: Inference };
-      if (name.includes('local-image-check')) return check;
+      if (name.includes('image-safety')) return check;
       if (name.includes('media-access')) return loadMedia(wx);
       if (name.endsWith('/history')) return history;
       return require(path.resolve(path.dirname(filename), name));
@@ -43,6 +43,18 @@ function setup() {
   const load = async () => { await page.loadPath('/source.png'); page.manualCutout(); };
   return { page, load, wx, check, engine, history, removed, saved, sessions, support, raster };
 }
+
+test('local portrait processing persists the generated result', async () => {
+  const f = setup();
+  f.check.checkImages = async (_, options) => { assert.equal(options.allowLocalProcessing, true); return 'local-mode'; };
+  await f.load();
+  assert.equal(f.page.data.localMode, true);
+  await f.page.exportResult();
+  assert.ok(f.page.data.result);
+  assert.equal(f.page.data.localMode, true);
+  assert.equal(f.saved.length, 1);
+  f.page.onUnload();
+});
 
 test('unsupported inference and model errors keep the existing image/mask/result without fake success', async () => {
   const { page, load, support, sessions } = setup(); await load(); await page.exportResult();

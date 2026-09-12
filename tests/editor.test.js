@@ -37,7 +37,7 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('local-image-check') ? safety : name.includes('history') ? history : geometry,
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('image-safety') ? safety : name.includes('history') ? history : geometry,
     wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
@@ -54,6 +54,28 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   page._frame = { width: 300, height: 200, scale: 0.25 };
   return { page, calls, platform, safety, safetyCalls, approved };
 }
+
+test('local editor results can enter history and be saved with the local mode indicator', async () => {
+  const output = { path: '/local.png', width: 100, height: 100, size: 1000, format: 'png' };
+  const f = pageWith({ processImages: async () => [output] });
+  f.safety.checkImages = async (_images, options) => {
+    assert.equal(options.allowLocalProcessing, true);
+    assert.ok(options.sources.length);
+    return 'local-mode';
+  };
+  f.safety.assertReady = () => 'local-mode';
+  const saves = [];
+  f.platform.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': true } });
+  f.platform.saveImageToPhotosAlbum = (args) => { saves.push(args.filePath); args.success({}); };
+  await f.page.process();
+  assert.equal(f.page.data.localMode, true);
+  assert.equal(f.page.data.results.length, 1);
+  assert.equal(f.calls.filter(Array.isArray).length, 1);
+  await f.page.saveResults({ currentTarget: { dataset: { index: 0 } } });
+  assert.equal(f.page.data.results.length, 1);
+  assert.deepEqual(saves, [output.path]);
+  assert.equal(f.page.data.error, '');
+});
 
 test('editor shares the selected result, locks edits and preserves images when sharing is cancelled', async () => {
   const { page, platform, safety, calls } = pageWith();

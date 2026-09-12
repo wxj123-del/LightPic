@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 const { loadImage, createCanvas } = require('@napi-rs/canvas');
 
 const directory = path.resolve(__dirname, '../artifacts/beads-smoke');
 fs.mkdirSync(directory, { recursive: true });
-let mini; const errors = []; const report = { files: [], checks: [] };
+let mini; const errors = []; const report = { files: [], checks: [], moderation: 'Simulated; no real WeChat moderation calls.' };
 const event = (dataset, value) => ({ currentTarget: { dataset }, detail: { value } });
 async function until(check, label, timeout = 60000) {
   const deadline = Date.now() + timeout;

@@ -1,4 +1,5 @@
 <view class="history-page">
+  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view class="history-heading"><text class="page-title">处理历史</text><button wx:if="{{entries.length}}" class="clear-button" bindtap="clear" disabled="{{busy}}"><image src="/images/ui/trash.svg" /><text>清空</text></button></view>
   <view class="history-summary"><text>{{entries.length}} 张图片</text><text class="summary-dot">·</text><text>{{totalSize}}</text><text class="capacity">最多 20 张 / 60 MB</text></view>
   <view wx:if="{{checking}}" class="check-status" role="status"><text>{{checkLabel}}</text><button bindtap="cancelCheck">取消检查</button></view>

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
 const projectPath = path.resolve(__dirname, '..');
@@ -234,4 +234,4 @@ async function main() {
 main().catch((error) => {
   console.error(error.stack || error.message);
   process.exitCode = 1;
-}).finally(() => { if (miniProgram) miniProgram.disconnect(); });
+}).finally(async () => { if (miniProgram) await miniProgram.disconnect(); });

@@ -42,7 +42,7 @@ function setup(overrides = {}) {
   const media = loadMedia(wx);
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/workflow/index'), 'utf8'), {
     Page: (page) => { definition = page; }, wx,
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('local-image-check') ? safety : {
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('image-safety') ? safety : {
       addHistory: async (outputs, mode) => { historyCalls.push({ outputs, mode }); return outputs; },
     },
   });
@@ -60,6 +60,22 @@ function setup(overrides = {}) {
 }
 
 const option = (key, value, scope = 'config') => ({ currentTarget: { dataset: { key, scope } }, detail: { value } });
+
+test('local workflow output is shown and writes processing history', async () => {
+  const f = setup();
+  await f.page.loadPaths(['/source.png']);
+  f.safety.checkImages = async (images, options) => {
+    assert.equal(options.allowLocalProcessing, true);
+    assert.equal(options.sources[0].path, '/source.png');
+    f.safetyCalls.images.push(images);
+    for (const image of images) f.approved.add([image.path, image.size, image.width, image.height].join('|'));
+    return 'local-mode';
+  };
+  await f.page.process();
+  assert.equal(f.page.data.localMode, true);
+  assert.equal(f.page.data.results.length, 1);
+  assert.equal(f.historyCalls.length, 1);
+});
 
 test('workflow shares an individual result and defers file cleanup until the menu callback on exit', async () => {
   const { page, wx, result, safety, removed } = setup();

@@ -1,4 +1,5 @@
 <view class="portrait-page">
+  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view wx:if="{{!source}}" class="import-section">
     <button class="choose-empty" bindtap="chooseImage" disabled="{{choosing || busy}}"><image src="/images/ui/image.svg" /><text>选择人像照片</text></button>
     <button class="demo-button" bindtap="useDemo" disabled="{{choosing || busy}}"><image src="/images/portrait-demo.jpg" mode="aspectFill" /><text>使用示例图片</text><image class="chevron" src="/images/ui/chevron-down.svg" /></button>
@@ -23,6 +24,6 @@
       <button class="primary export-button" bindtap="exportResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/download-white.svg" />生成图片</button>
     </view>
   </view>
-  <view wx:if="{{result}}" id="portraitResult" class="result-section"><view class="result-heading"><text>{{result.label}}</text><text class="muted">{{result.width}} × {{result.height}} · PNG</text></view><button class="result-preview" bindtap="previewResult"><image src="{{result.path}}" mode="aspectFit" /></button><view class="result-actions"><button bindtap="saveResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/download.svg" />保存相册</button><button bindtap="shareResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view></view>
+  <view wx:if="{{result}}" id="portraitResult" class="result-section"><view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view><view class="result-heading"><text>{{result.label}}</text><text class="muted">{{result.width}} × {{result.height}} · PNG</text></view><button class="result-preview" bindtap="previewResult"><image src="{{result.path}}" mode="aspectFit" /></button><view class="result-actions"><button bindtap="saveResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/download.svg" />保存相册</button><button bindtap="shareResult" disabled="{{busy || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view></view>
   <canvas type="2d" id="portraitWork" class="hidden-canvas" /><canvas type="2d" id="portraitComposite" class="hidden-canvas" />
 </view>

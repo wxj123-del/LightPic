@@ -1,3 +1,5 @@
+const safety = require('./image-safety');
+
 function failure(code, message) { return Object.assign(new Error(message), { code, mediaAccess: true }); }
 function active(options) {
   if (options.isActive && !options.isActive()) throw failure('CANCELLED', '操作已取消');
@@ -72,9 +74,31 @@ async function recoverPermission(system, options) {
   }
 }
 
+function verifyForExport(images, options) {
+  const finish = () => {
+    active(options);
+    const mode = safety.assertReady(images);
+    if (options.assertReady) options.assertReady(images);
+    if (mode === 'local-mode' && options.onLocalMode) options.onLocalMode();
+  };
+  try { finish(); }
+  catch (error) {
+    if (!['UNVERIFIED', 'NOT_CHECKED'].includes(error.code)) throw error;
+    const signal = { get aborted() { return !!options.isActive && !options.isActive(); } };
+    return (async () => {
+      try {
+        if (wx.showLoading) wx.showLoading({ title: '正在重新检测', mask: true });
+        await safety.checkImages(images, { signal, onProgress: ({ label }) => {
+          if (!signal.aborted && wx.showLoading) wx.showLoading({ title: label, mask: true });
+        } });
+      } finally { if (wx.hideLoading) wx.hideLoading(); }
+      finish();
+    })();
+  }
+}
+
 async function saveImages(images, options = {}) {
-  active(options);
-  options.assertReady(images);
+  await verifyForExport(images, options);
   const settings = await albumSetting(options);
   active(options);
   const recovered = new Set();
@@ -91,7 +115,7 @@ async function saveImages(images, options = {}) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       active(options);
       // A permission dialog can outlive the selected result, so recheck before each write.
-      options.assertReady([image]);
+      await verifyForExport([image], options);
       try {
         await call('saveImageToPhotosAlbum', { filePath: image.path });
         saved += 1;
@@ -135,8 +159,8 @@ async function chooseImages(count, options = {}) {
 }
 
 async function shareImage(image, options = {}) {
-  active(options);
-  options.assertReady([image]);
+  const verification = verifyForExport([image], options);
+  if (verification) await verification;
   if (typeof wx.showShareImageMenu !== 'function'
     || (typeof wx.canIUse === 'function' && !wx.canIUse('showShareImageMenu'))) {
     throw failure('SHARE_UNSUPPORTED', '当前微信不支持图片分享，请升级微信，或保存到相册后在聊天中发送');

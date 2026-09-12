@@ -1,5 +1,5 @@
 const { listHistory, removeHistory, clearHistory } = require('../../utils/history');
-const imageCheck = require('../../utils/local-image-check');
+const imageCheck = require('../../utils/image-safety');
 const engine = require('../../utils/image-engine');
 const media = require('../../utils/media-access');
 
@@ -8,7 +8,7 @@ function showFailure(error, fallback) {
 }
 
 Page({
-  data: { entries: [], totalSize: '0 KB', loading: true, busy: false, checking: false, checkLabel: '', checkError: '' },
+  data: { entries: [], totalSize: '0 KB', loading: true, busy: false, checking: false, checkLabel: '', checkError: '', localMode: false },
   onShow() { this.refresh(); },
   onUnload() { this._gone = true; if (this._checkSignal) this._checkSignal.aborted = true; },
   async refresh() {
@@ -22,7 +22,7 @@ Page({
     finally { if (!this._gone) this.setData({ loading: false }); }
   },
   preview(event) {
-    wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.entries.map((entry) => entry.path) });
+    wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.entries.map((entry) => entry.path), showmenu: false });
   },
   edit(event) {
     if (this.data.busy) return;
@@ -38,12 +38,13 @@ Page({
       const path = event.currentTarget.dataset.path;
       if (!this.data.entries.some((entry) => entry.path === path)) throw new Error('图片记录不存在，请刷新后重试');
       const image = await engine.getImageInfo(path);
-      await imageCheck.checkImages([image], { signal: this._checkSignal, onProgress: ({ label }) => {
+      const mode = await imageCheck.checkImages([image], { signal: this._checkSignal, onProgress: ({ label }) => {
         if (!this._gone) this.setData({ checkLabel: label });
       } });
       if (this._gone || this._checkSignal.aborted) return;
-      this.setData({ checking: false });
-      const options = { isActive: () => !this._gone && !this._checkSignal.aborted, assertReady: imageCheck.assertReady };
+      this.setData({ checking: false, localMode: mode === 'local-mode' });
+      const options = { isActive: () => !this._gone && !this._checkSignal.aborted, assertReady: imageCheck.assertReady,
+        onLocalMode: () => this.setData({ localMode: true }) };
       if (action === 'share') await media.shareImage(image, options);
       else {
         await media.saveImages([image], options);

@@ -20,6 +20,7 @@
 </template>
 
 <view class="beads-page">
+  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view wx:if="{{hasDraft && !hasPattern}}" class="draft-banner"><text>有一份本地草稿</text><button bindtap="restoreDraft" disabled="{{working || importing || choosing}}">恢复图纸<image src="/images/ui/arrow-right.svg" /></button></view>
 
   <view wx:if="{{!source && !hasPattern}}" class="import-section">
@@ -70,6 +71,7 @@
   <template wx:if="{{!hasPattern}}" is="settings" data="{{config, palettes, paletteIndex, source, canvasReady, configDirty, hasPattern, locked: working || importing || choosing}}" />
 
   <view wx:if="{{results.length}}" id="beadResults" class="results-section">
+    <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
     <view class="results-heading"><text>导出结果 · {{results.length}} 张</text><button bindtap="saveResults" disabled="{{working || saving || sharing}}"><image src="/images/ui/download.svg" />全部保存</button></view>
     <view wx:for="{{results}}" wx:key="id" class="result-item">
       <button class="result-preview" data-index="{{index}}" bindtap="previewResult"><image src="{{item.path}}" mode="aspectFit" /><view><text class="result-label">{{item.label}}</text><text class="muted">{{item.width}} × {{item.height}} · PNG</text></view></button>

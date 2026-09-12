@@ -8,7 +8,7 @@ async function main() {
   try {
     const result = await app.evaluate(async () => {
       const application = getApp();
-      if (application.__releaseSmoke || application.__releaseCloud || application.__albumSmoke) {
+      if (Object.keys(application).some((name) => /Smoke|__releaseCloud|__workflow.*Original/.test(name))) {
         throw new Error('Recompile the mini program to remove test substitutes before checking the real cloud');
       }
       const safety = require('utils/content-safety.js');
@@ -17,16 +17,17 @@ async function main() {
       try {
         const response = await wx.cloud.callFunction({ name: settings.functionName, data: { action: 'prepare' } });
         const task = response.result || {};
-        if (task.status !== 'ready' || !task.taskId) return { env: settings.env, status: task.status, code: task.code || 'INVALID_RESPONSE' };
+        if (task.status !== 'ready' || !task.taskId) return { env: settings.env, functionName: settings.functionName, status: task.status, code: task.code || 'INVALID_RESPONSE' };
         // A readiness probe never uploads a photo; cancel its empty task immediately.
         const cancellation = await wx.cloud.callFunction({ name: settings.functionName, data: { action: 'abandon', taskId: task.taskId } });
-        return { env: settings.env, status: task.status, cleanup: cancellation.result && cancellation.result.code };
+        return { env: settings.env, functionName: settings.functionName, status: task.status, cleanup: cancellation.result && cancellation.result.code };
       } catch (error) {
         return { env: settings.env, code: 'CLOUD_CALL_FAILED', errCode: error.errCode };
       }
     });
     console.log(JSON.stringify(result, null, 2));
     assert.equal(result.env, config.env, 'Recompile the mini program to load the configured environment');
+    assert.equal(result.functionName, config.functionName, 'Recompile the mini program to load the configured function');
     assert.equal(result.status, 'ready', `Cloud is not ready: ${result.code || 'unknown'}`);
     assert.equal(result.cleanup, 'CANCELLED', 'The empty readiness task was not cancelled');
     console.log('Cloud readiness passed. Real image callbacks and device album access still require verification.');

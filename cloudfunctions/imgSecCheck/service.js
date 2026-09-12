@@ -13,7 +13,7 @@ const MESSAGES = {
   TOO_LARGE: '检测图片超过 8 MB，请压缩后重试', INVALID_IMAGE: '检测图片格式无效，请重新选择图片',
   TIMEOUT: '检测超时，请重新检测', CANCELLED: '检测已取消',
   SERVICE_ERROR: '检测服务暂时不可用，请稍后重试', DOWNLOAD_FAILED: '检测图片读取失败，请重新检测',
-  RISKY: '图片或文字未通过内容检测，请更换内容', REVIEW: '内容需进一步审核，请更换内容后重试',
+  RISKY: '内容含违规信息，请更换图片或修改文字', REVIEW: '内容仍需审核，请更换内容后重试',
 };
 
 function failure(code) { return Object.assign(new Error(MESSAGES[code] || MESSAGES.SERVICE_ERROR), { code }); }

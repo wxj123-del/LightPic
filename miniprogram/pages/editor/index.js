@@ -1,7 +1,7 @@
 const engine = require('../../utils/image-engine');
 const history = require('../../utils/history');
 const geometry = require('../../utils/geometry');
-const imageCheck = require('../../utils/local-image-check');
+const imageCheck = require('../../utils/image-safety');
 const media = require('../../utils/media-access');
 
 const TOOLS = [
@@ -37,7 +37,7 @@ Page({
     gridPresets: [{ rows: 3, cols: 3, label: '九宫格' }, { rows: 2, cols: 2, label: '四宫格' }, { rows: 1, cols: 3, label: '横三格' }, { rows: 3, cols: 1, label: '竖三格' }],
     targetLabels: ['不限体积', '200 KB', '500 KB', '1 MB', '2 MB'], targetIndex: 0,
     results: [], busy: false, saving: false, sharing: false, progress: 0, progressLabel: '',
-    error: '', resultSummary: '', showOriginal: false, canBatch: true, swapIndex: -1,
+    error: '', resultSummary: '', showOriginal: false, canBatch: true, swapIndex: -1, localMode: false,
     collageStyle: '', collageCells: [], importing: false,
     importStatus: '', importProgress: 0, importLabel: '', importError: '', importCanRetry: false,
     pixelPresets: [{ value: 8, label: '细腻' }, { value: 24, label: '标准' }, { value: 48, label: '粗颗粒' }, { value: 80, label: '大色块' }],
@@ -138,11 +138,11 @@ Page({
       }
       checkActive();
       this.setData({ importLabel: '正在检查图片' });
-      await imageCheck.checkImages(pending.added, { signal, onProgress: (progress) => {
+      const checkMode = await imageCheck.checkImages(pending.added, { signal, allowLocalProcessing: true, onProgress: (progress) => {
         if (!this._gone && !signal.aborted) this.setData({ importProgress: progress.total ? Math.round(progress.completed * 100 / progress.total) : 0, importLabel: progress.label || '正在检查图片' });
       } });
       checkActive();
-      imageCheck.assertReady(pending.added);
+      imageCheck.assertReady(pending.added, { allowLocalProcessing: true });
       const images = (pending.append ? this.data.images : []).concat(pending.added);
       const active = images[0];
       const options = Object.assign({}, this.data.options, { crop: null, rotation: 0, flipX: false, flipY: false });
@@ -150,7 +150,7 @@ Page({
       this._pendingImport = null;
       this.clearResults(images);
       this.setData({ images, active, activeIndex: 0, options, results: [], imageTransform: '', swapIndex: -1, pixelPreviewReady: false,
-        importStatus: '', importError: '', importCanRetry: false });
+        importStatus: '', importError: '', importCanRetry: false, localMode: checkMode === 'local-mode' || (pending.append && this.data.localMode) });
       this.measureFrame(true);
       this.updateCollage();
       this.schedulePixelPreview();
@@ -485,7 +485,7 @@ Page({
     if (this.data.tool === 'watermark' && !this.data.options.watermarkText.trim()) { this.setData({ error: '请填写水印文字' }); return; }
     const tool = this.data.tool;
     const images = ['crop', 'grid'].includes(tool) ? [this.data.active] : this.data.images.slice();
-    try { imageCheck.assertReady(images); }
+    try { imageCheck.assertReady(images, { allowLocalProcessing: true }); }
     catch (err) {
       this._pendingImport = { paths: this.data.images.map((image) => image.path), added: this.data.images.slice(), append: false };
       this.setData({ importStatus: 'failed', importError: err.message || '请重新检查图片', importCanRetry: true });
@@ -498,13 +498,14 @@ Page({
     let outputs = [];
     let accepted = false;
     let failure = '';
+    let localText = false;
     try {
       if (tool === 'watermark') {
         this.setData({ progressLabel: '正在检查水印文字' });
-        await imageCheck.checkText(options.watermarkText, { signal: this._signal });
+        localText = await imageCheck.checkText(options.watermarkText, { signal: this._signal, allowLocalProcessing: true }) === 'local-mode';
       }
       if (this._gone || this._signal.aborted) return;
-      imageCheck.assertReady(images);
+      imageCheck.assertReady(images, { allowLocalProcessing: true });
       this.setData({ progressLabel: '准备图片' });
       const canvas = await this._canvasReady;
       if (this._gone || this._signal.aborted) return;
@@ -519,19 +520,22 @@ Page({
       }
       if (this._gone || this._signal.aborted) return;
       this.setData({ progress: 0, progressLabel: '正在检查处理结果' });
-      await imageCheck.checkImages(outputs, { signal: this._signal, onProgress: (p) => {
+      const checkMode = await imageCheck.checkImages(outputs, { signal: this._signal, allowLocalProcessing: true, sources: images, localText, onProgress: (p) => {
         if (!this._gone && !this._signal.aborted) this.setData({ progress: p.total ? Math.round(p.completed * 100 / p.total) : 0, progressLabel: `检查处理结果：${p.label || '检查中'}` });
       } });
       if (this._gone || this._signal.aborted) return;
-      imageCheck.assertReady(outputs);
+      imageCheck.assertReady(outputs, { allowLocalProcessing: true });
+      const localMode = checkMode === 'local-mode';
       const results = outputs;
       const bytes = results.reduce((sum, r) => sum + r.size, 0);
       const original = images.reduce((sum, r) => sum + r.size, 0);
       const change = original ? Math.round((1 - bytes / original) * 100) : 0;
       const summary = `${results.length} 张 · ${sizeText(bytes)}${this.data.tool === 'compress' ? (change >= 0 ? ` · 减少 ${change}%` : ` · 增加 ${Math.abs(change)}%`) : ''}`;
       accepted = true;
-      this.setData({ results: results.map((r, i) => Object.assign({}, r, { id: i, sizeText: sizeText(r.size), formatText: r.format.toUpperCase() })), resultSummary: summary, showOriginal: false, error: failure });
+      this.setData({ results: results.map((r, i) => Object.assign({}, r, { id: i, sizeText: sizeText(r.size), formatText: r.format.toUpperCase() })), resultSummary: summary, showOriginal: false, localMode,
+        error: failure });
       try {
+        imageCheck.assertReady(results);
         const saved = await history.addHistory(results, this.data.tool);
         if (!this._gone && saved.length < results.length) this.setData({ error: '部分结果超过历史容量，请及时保存到相册。' });
       }
@@ -554,7 +558,7 @@ Page({
       if (result.path) wx.getFileSystemManager().unlink({ filePath: result.path, fail() {} });
     }
   },
-  previewResult(e) { const index = Number(e.currentTarget.dataset.index || 0); wx.previewImage({ current: this.data.results[index].path, urls: this.data.results.map((r) => r.path) }); },
+  previewResult(e) { const index = Number(e.currentTarget.dataset.index || 0); wx.previewImage({ current: this.data.results[index].path, urls: this.data.results.map((r) => r.path), showmenu: false }); },
   compareStart() { this.setData({ showOriginal: true }); },
   compareEnd() { this.setData({ showOriginal: false }); },
   async shareResult(e) {
@@ -563,7 +567,8 @@ Page({
     if (!result) return;
     this.setData({ sharing: true, error: '' });
     try {
-      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady });
+      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady,
+        onLocalMode: () => this.setData({ localMode: true }) });
     } catch (error) {
       if (error.code !== 'CANCELLED') this.showError(error, '无法分享图片，请重试');
     } finally {
@@ -579,7 +584,7 @@ Page({
       const index = e.currentTarget.dataset.index;
       const results = index === undefined ? this.data.results : [this.data.results[index]];
       await media.saveImages(results, { isActive: () => !this._gone,
-        assertReady: imageCheck.assertReady, onSaved: (count) => { saved = count; } });
+        assertReady: imageCheck.assertReady, onLocalMode: () => this.setData({ localMode: true }), onSaved: (count) => { saved = count; } });
       if (!this._gone) wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
     } catch (err) {
       if (this._gone) return;

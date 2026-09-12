@@ -52,7 +52,7 @@ function setup(options = {}) {
     module, wx: platform, Date: { now: () => now },
     setTimeout: setTimer, clearTimeout: (id) => timers.delete(id),
     setInterval: () => ++timerId, clearInterval() {},
-    require: (name) => name.includes('config') ? { env: options.env === undefined ? 'test-env' : options.env, functionName: 'imgSecCheck' }
+    require: (name) => name.includes('config') ? { env: options.env === undefined ? 'test-env' : options.env, functionName: 'imgSecCheck', cloudExpiresAt: options.cloudExpiresAt || 0 }
       : { processImages: options.process || (async () => [{ path: '/sample.jpg', size: 120000 }]) },
   });
   return { safety: module.exports, platform, calls, removed, uploads, remoteRemoved, advance };
@@ -63,6 +63,32 @@ test('missing cloud configuration blocks without upload or granting approval', a
   await assert.rejects(safety.checkImages([image]), { code: 'UNAVAILABLE' });
   assert.throws(() => safety.assertApproved([image]), { code: 'UNVERIFIED' });
   assert.equal(uploads.length, 0);
+});
+
+test('a verified expiry stops cloud initialization and new moderation, even after prior initialization', async () => {
+  const expired = setup({ cloudExpiresAt: 1000 });
+  assert.equal(expired.safety.initialize(), false);
+  await assert.rejects(expired.safety.checkImages([image]), { code: 'CLOUD_EXPIRED' });
+  await assert.rejects(expired.safety.checkText('水印'), { code: 'CLOUD_EXPIRED' });
+  assert.deepEqual(expired.calls, []);
+  assert.equal(expired.uploads.length, 0);
+  const active = setup({ cloudExpiresAt: 1500 });
+  assert.equal(active.safety.initialize(), true);
+  active.advance(500);
+  await assert.rejects(active.safety.checkImages([image]), { code: 'CLOUD_EXPIRED' });
+  assert.equal(active.calls.length, 1);
+  assert.equal(active.uploads.length, 0);
+});
+
+test('expiry during upload blocks submission but still attempts cleanup', async () => {
+  const f = setup({ cloudExpiresAt: 1500, upload: (args) => {
+    f.advance(500);
+    args.success({ fileID: 'cloud://test/expired.jpg' });
+  } });
+  await assert.rejects(f.safety.checkImages([image]), { code: 'CLOUD_EXPIRED' });
+  assert.deepEqual(f.calls.map((call) => call.action), ['init', 'prepare', 'abandon']);
+  assert.throws(() => f.safety.assertApproved([image]), { code: 'UNVERIFIED' });
+  assert.deepEqual(f.removed, ['/sample.jpg']);
 });
 
 test('declining upload consent blocks image and watermark requests', async () => {

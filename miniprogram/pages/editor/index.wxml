@@ -7,6 +7,7 @@
 </scroll-view>
 
 <view class="editor-body">
+  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view wx:if="{{importStatus}}" class="safety-status {{importStatus === 'failed' ? 'safety-failed' : ''}}">
     <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#137d68" /></view>
     <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检查</button>
@@ -116,6 +117,7 @@
     </view>
 
     <view id="results" class="results" wx:if="{{results.length}}">
+      <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
       <view class="section-heading"><text>处理结果</text><text class="result-count">{{resultSummary}}</text></view>
       <view class="result-grid {{results.length === 1 ? 'single' : ''}}">
         <view class="result-item" wx:for="{{results}}" wx:key="id">
@@ -135,7 +137,7 @@
 
 <view class="bottom-bar" wx:if="{{active}}">
   <view wx:if="{{busy}}" class="progress-row"><view><text>{{progressLabel}}</text><progress percent="{{progress}}" stroke-width="3" activeColor="#137d68" /></view><button bindtap="cancelProcess">取消</button></view>
-  <block wx:else><view class="bottom-info"><text>{{results.length ? '图片已生成' : (tool === 'crop' || tool === 'grid' ? '当前图片' : images.length + ' 张图片')}}</text><text class="bottom-caption">{{importing ? importLabel : (results.length ? resultSummary : '图片检查完成')}}</text></view>
+  <block wx:else><view class="bottom-info"><text>{{results.length ? '图片已生成' : (tool === 'crop' || tool === 'grid' ? '当前图片' : images.length + ' 张图片')}}</text><text class="bottom-caption">{{importing ? importLabel : (results.length ? resultSummary : '图片已导入')}}</text></view>
     <button wx:if="{{results.length}}" class="primary export-button" bindtap="saveResults" loading="{{saving}}" disabled="{{saving || importing || sharing}}"><image src="/images/ui/download-white.svg" />{{results.length > 1 ? '保存全部' : '保存到相册'}}</button>
     <button wx:else class="primary export-button" bindtap="process" disabled="{{importing || saving || sharing}}"><image src="/images/ui/sparkles-white.svg" />生成图片</button>
   </block>

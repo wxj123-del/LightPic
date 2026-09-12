@@ -30,9 +30,9 @@ Page({
   openDemo() { wx.navigateTo({ url: '/pages/editor/index?tool=crop&demo=1' }); },
   openHistory() { wx.navigateTo({ url: '/pages/history/index' }); },
   previewRecent(event) {
-    wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.recent.map((entry) => entry.path) });
+    wx.previewImage({ current: event.currentTarget.dataset.path, urls: this.data.recent.map((entry) => entry.path), showmenu: false });
   },
   onShareAppMessage() {
-    return { title: 'LightPic Tool · 图片处理工具', path: '/pages/index/index' };
+    return { title: 'LightPic Tool · 图片处理工具', path: '/pages/index/index', imageUrl: '/images/logo.png' };
   },
 });

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const automator = require('miniprogram-automator');
+const automator = require('./helpers/ui-automator');
 
 const output = path.resolve(__dirname, '../artifacts/share-check');
 let app;
@@ -41,7 +41,7 @@ async function main() {
     };
   });
   const system = await app.systemInfo();
-  const report = { testedAt: new Date().toISOString(), system, verification: 'Real Canvas outputs and local file checks. Share menu, album writes and history persistence simulated; no recipients selected or messages sent.', pages: {} };
+  const report = { testedAt: new Date().toISOString(), system, verification: 'Real Canvas outputs and local file checks. Content moderation, share menu, album writes and history persistence simulated; no recipients selected or messages sent.', pages: {} };
   for (const name of ['editor', 'workflow', 'history']) {
     const route = name === 'editor' ? '/pages/editor/index?tool=grid&demo=1' : name === 'workflow' ? '/pages/workflow/index?mode=variants&demo=1' : '/pages/history/index';
     const page = await app.reLaunch(route);
@@ -109,5 +109,5 @@ main().catch((error) => { console.error(error.stack || error); process.exitCode 
     });
     await app.reLaunch('/pages/index/index');
   } catch (error) { console.error('Cleanup failed; recompile before manual testing:', error.message); process.exitCode = 1; }
-  finally { app.disconnect(); }
+  finally { await app.disconnect(); }
 });

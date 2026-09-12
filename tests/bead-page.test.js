@@ -30,7 +30,7 @@ function setup(overrides = {}) {
     require(name) {
       if (name.includes('image-engine')) return engine;
       if (name.includes('bead-draft')) return { readDraft: () => null, saveDraft: (pattern, config) => drafts.push(structuredClone({ pattern, config })) };
-      if (name.includes('local-image-check')) return safety;
+      if (name.includes('image-safety')) return safety;
       if (name.includes('media-access')) return loadMedia(wx);
       if (name.endsWith('/history')) return { addHistory: async (items) => { persisted.push(items); return items; } };
       return require(path.resolve(path.dirname(pagePath), name));
@@ -44,6 +44,20 @@ function setup(overrides = {}) {
   return { page, wx, safety, engine, outputs, removed, drafts, persisted, install };
 }
 const event = (dataset, value) => ({ currentTarget: { dataset }, detail: { value } });
+
+test('local bead patterns and outputs write drafts and processing history', async () => {
+  const f = setup();
+  f.page.data.localMode = true;
+  f.install();
+  assert.equal(f.drafts.length, 1);
+  f.safety.checkImages = async (_, options) => { assert.equal(options.allowLocalProcessing, true); return 'local-mode'; };
+  await f.page.exportPattern();
+  assert.ok(f.page.data.results.length);
+  assert.equal(f.page.data.localMode, true);
+  assert.equal(f.persisted.length, 1);
+  f.page.onUnload();
+  assert.ok(f.drafts.length >= 1);
+});
 
 test('draft restore does not need a source; paint, replace, undo and export share one grid', async () => {
   const { page, install, drafts } = setup(); install();
