@@ -5,17 +5,28 @@
     "pages/workflow/index",
     "pages/history/index",
     "pages/beads/index",
-    "pages/portrait/index"
+    "pages/portrait/index",
+    "pages/motion/index",
+    "pages/qrcode/index",
+    "pages/inspect/index"
   ],
+  "subPackages":[
+    {"root":"packages/documents","pages":["pages/pdf/index"]},
+    {"root":"packages/screenshots","pages":["pages/annotate/index","pages/stitch/index"]}
+  ],
+  "usingComponents": {
+    "native-ad": "/components/native-ad/index",
+    "next-tool": "/components/next-tool/index"
+  },
   "window": {
-    "backgroundColor": "#f5f6f7",
+    "backgroundColor": "#ffffff",
     "backgroundTextStyle": "dark",
     "navigationBarBackgroundColor": "#ffffff",
     "navigationBarTitleText": "LightPic Tool",
     "navigationBarTextStyle": "black"
   },
   "permission": {
-    "scope.writePhotosAlbum": { "desc": "将处理后的图片保存到你的相册" }
+    "scope.writePhotosAlbum": { "desc": "将处理后的图片或视频保存到你的相册" }
   },
   "sitemapLocation": "sitemap.json",
   "style": "v2",

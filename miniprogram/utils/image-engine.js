@@ -1,6 +1,7 @@
 const geometry = require('./geometry');
+const effects = require('./image-effects');
 
-const DEFAULT_OPTIONS = {
+const DEFAULT_OPTIONS = Object.assign({}, effects.DEFAULTS, {
   tool: 'compress', format: 'jpg', quality: 80, targetKB: 0,
   width: 1080, height: 1080, keepRatio: true, crop: null,
   rotation: 0, flipX: false, flipY: false,
@@ -9,7 +10,7 @@ const DEFAULT_OPTIONS = {
   watermarkText: 'LightPic Tool', fontSize: 32, color: '#ffffff', opacity: 50,
   angle: -30, watermarkPosition: 'bottomRight',
   collageLayout: 'grid', columns: 2, gap: 12, background: '#ffffff',
-};
+});
 
 const WORKFLOW_DEFAULTS = {
   resizeMode: 'longEdge', edge: 1600, width: 1080, height: 1080, fit: 'cover',
@@ -25,7 +26,7 @@ const PIXEL_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const PIXEL_CACHE_MAX_ENTRIES = 18;
 let pixelSampleBytes = 0;
 let latestPreviewKey = null;
-const TOOL_NAMES = { compress: '压缩', crop: '裁剪', resize: '尺寸调整', watermark: '水印', grid: '切图', collage: '拼图', convert: '格式转换', pixelate: '像素化' };
+const TOOL_NAMES = { compress: '压缩', crop: '裁剪', resize: '尺寸调整', watermark: '水印', grid: '切图', collage: '拼图', convert: '格式转换', pixelate: '像素化', adjust: '调色滤镜', redact: '局部打码', border: '边框留白', round: '圆角裁切', photo: '照片规格' };
 const LIMIT_WARNING = '输出已缩放至设备安全范围（最长边 4096 像素、最多 1200 万像素）';
 
 function createError(message, code) {
@@ -160,7 +161,8 @@ function drawTransformed(context, image, source, dimensions, options) {
   const drawWidth = rotated ? dimensions.height : dimensions.width;
   const drawHeight = rotated ? dimensions.width : dimensions.height;
   context.save();
-  context.imageSmoothingEnabled = source.width !== drawWidth || source.height !== drawHeight;
+  // Nearest sampling keeps masked source pixels from bleeding outside the selected region.
+  context.imageSmoothingEnabled = options.tool !== 'redact' && (source.width !== drawWidth || source.height !== drawHeight);
   context.translate(dimensions.width / 2, dimensions.height / 2);
   context.rotate(options.rotation * Math.PI / 180);
   context.scale(options.flipX ? -1 : 1, options.flipY ? -1 : 1);
@@ -342,6 +344,9 @@ async function compressToTarget(canvas, dimensions, options, draw) {
 
 function outputDimensions(source, options) {
   const natural = geometry.rotatedDimensions(source.width, source.height, options.rotation);
+  if (options.tool === 'photo') return geometry.fitDimensions(options.specWidth, options.specHeight);
+  if (options.tool === 'round' && options.roundShape === 'circle') return geometry.fitDimensions(Math.min(natural.width,natural.height),Math.min(natural.width,natural.height));
+  if (options.tool === 'border') { const plan = effects.borderPlan(natural.width,natural.height,options); return geometry.fitDimensions(plan.width,plan.height); }
   if (options.tool !== 'resize') return geometry.fitDimensions(natural.width, natural.height);
   const width = geometry.positiveNumber(options.width, '目标宽度');
   const height = geometry.positiveNumber(options.height, '目标高度');
@@ -366,7 +371,52 @@ function optionsWithDefaults(options) {
     value.pixelSize = Number(value.pixelSize);
     if (!Number.isInteger(value.pixelSize) || value.pixelSize < 2 || value.pixelSize > 256) throw createError('像素块大小必须是 2 至 256 的整数');
   }
-  return value;
+  return effects.validate(value);
+}
+
+function drawEffect(canvas, image, source, crop, size, options) {
+  const context = setupCanvas(canvas,size,options,options.tool === 'border');
+  if (options.tool === 'border') {
+    const natural = geometry.rotatedDimensions(crop.width,crop.height,options.rotation), plan = effects.borderPlan(natural.width,natural.height,options);
+    const scale = size.width / plan.width, w = natural.width*scale, h = natural.height*scale;
+    context.save(); context.translate((size.width-w)/2,(size.height-h)/2);
+    drawTransformed(context,image,crop,{ width: w,height: h },options); context.restore(); return;
+  }
+  context.save();
+  if (options.tool === 'round') effects.clipRound(context,size.width,size.height,options);
+  drawTransformed(context,image,crop,size,options); context.restore();
+  if (options.tool === 'adjust') {
+    const pixels = context.getImageData(0,0,size.width,size.height); effects.adjustPixels(pixels.data,options); context.putImageData(pixels,0,0);
+  }
+  if (options.tool === 'redact') {
+    const region = geometry.clampCrop(options.crop,source.width,source.height);
+    const x = Math.floor(region.x/source.width*size.width), y = Math.floor(region.y/source.height*size.height);
+    const w = Math.max(1,Math.min(size.width,Math.ceil((region.x+region.width)/source.width*size.width))-x);
+    const h = Math.max(1,Math.min(size.height,Math.ceil((region.y+region.height)/source.height*size.height))-y);
+    if (options.redactMode === 'repair') effects.repairRegion(context, x, y, w, h, size.width, size.height);
+    else if (options.redactMode === 'solid') { context.fillStyle = options.color; context.fillRect(x,y,w,h); }
+    else { const pixels = context.getImageData(x,y,w,h); effects.mosaic(pixels.data,w,h,Math.max(2,Math.round(options.pixelSize*size.width/source.width))); context.putImageData(pixels,x,y); }
+  }
+}
+
+function sourceRect(source,options){
+  if(options.tool==='round'&&options.roundShape==='circle')return geometry.coverRect(source.width,source.height,1,1);
+  const rect=geometry.clampCrop(['crop','photo'].includes(options.tool)?options.crop:null,source.width,source.height);
+  if(options.tool==='photo'){const fit=geometry.coverRect(rect.width,rect.height,options.specWidth,options.specHeight);return{x:rect.x+fit.x,y:rect.y+fit.y,width:fit.width,height:fit.height};}
+  return rect;
+}
+
+async function renderToolPreview(canvas, source, inputOptions, maxEdge = 720) {
+  validateCanvas(canvas); validateSource(source);
+  const options = optionsWithDefaults(inputOptions);
+  if (!effects.TOOLS.includes(options.tool)) throw createError('不支持的工具预览');
+  checkCancelled(options.signal); activeCanvases.add(canvas);
+  try {
+    const image = await loadImage(canvas,source.path,options.signal);
+    const crop = sourceRect(source,options);
+    const output = outputDimensions(crop,options), dimensions = geometry.fitDimensions(output.width,output.height,{ maxEdge });
+    drawEffect(canvas,image,source,crop,dimensions,options); return dimensions;
+  } finally { activeCanvases.delete(canvas); }
 }
 
 function validateCanvas(canvas) {
@@ -414,7 +464,7 @@ async function processImages(canvas, images, inputOptions, onProgress) {
   if (!Array.isArray(images) || !images.length) throw createError('请先选择图片');
   if (images.length > 9) throw createError('一次最多处理 9 张图片');
   checkCancelled(options.signal);
-  const sources = ['crop', 'grid'].includes(options.tool) ? images.slice(0, 1) : images;
+  const sources = ['crop', 'grid', 'redact', 'photo'].includes(options.tool) ? images.slice(0, 1) : images;
   sources.forEach(validateSource);
   activeCanvases.add(canvas);
   const results = [];
@@ -445,7 +495,7 @@ async function processImages(canvas, images, inputOptions, onProgress) {
       const image = await loadImage(canvas, source.path, options.signal);
       const rects = options.tool === 'grid'
         ? geometry.gridRects(source.width, source.height, options.gridRows, options.gridCols)
-        : [geometry.clampCrop(options.tool === 'crop' ? options.crop : null, source.width, source.height)];
+        : [sourceRect(source,options)];
       for (let part = 0; part < rects.length; part += 1) {
         checkCancelled(options.signal);
         const crop = rects[part];
@@ -455,6 +505,7 @@ async function processImages(canvas, images, inputOptions, onProgress) {
             drawPixelated(canvas, image, crop, size, options, { source });
             return;
           }
+          if (effects.TOOLS.includes(options.tool)) { drawEffect(canvas,image,source,crop,size,options); return; }
           const context = setupCanvas(canvas, size, options);
           drawTransformed(context, image, crop, size, options);
           if (options.tool === 'watermark') drawWatermark(context, size, options);
@@ -465,7 +516,8 @@ async function processImages(canvas, images, inputOptions, onProgress) {
           draw(dimensions);
           result = await exportCanvas(canvas, options, options.quality / 100);
         }
-        const label = options.tool === 'grid' ? `切图 ${part + 1}` : `${source.name || `图片 ${index + 1}`} · ${TOOL_NAMES[options.tool]}`;
+        const operation = options.tool === 'redact' && options.redactMode === 'repair' ? '去水印' : TOOL_NAMES[options.tool];
+        const label = options.tool === 'grid' ? `切图 ${part + 1}` : `${source.name || `图片 ${index + 1}`} · ${operation}`;
         results.push(attachInfo(result, source, label, dimensions.limited));
         progress(options.tool === 'grid' ? part + 1 : index + 1, options.tool === 'grid' ? rects.length : sources.length, label);
       }
@@ -654,7 +706,7 @@ async function renderCanvasImage(canvas, dimensions, draw, signal) {
   activeCanvases.add(canvas);
   try {
     const context = setupCanvas(canvas, dimensions, { format: 'png', background: '#ffffff' }, true);
-    draw(context);
+    await draw(context);
     return await exportCanvas(canvas, { format: 'png', signal }, 1);
   } finally { activeCanvases.delete(canvas); }
 }
@@ -671,5 +723,18 @@ async function readPortraitRaster(canvas, source, signal) {
   } finally { activeCanvases.delete(canvas); }
 }
 
+async function readImagePixel(canvas, source, x, y, signal) {
+  validateCanvas(canvas); validateSource(source); checkCancelled(signal); activeCanvases.add(canvas);
+  try {
+    const image = await loadImage(canvas,source.path,signal);
+    checkCancelled(signal);
+    const px = Math.max(0,Math.min(source.width-1,Math.floor(Number(x)))), py = Math.max(0,Math.min(source.height-1,Math.floor(Number(y))));
+    if (!Number.isFinite(px) || !Number.isFinite(py)) throw createError('取色坐标无效');
+    const context = setupCanvas(canvas,{width:1,height:1},{format:'png'});
+    context.imageSmoothingEnabled = false; context.drawImage(image,px,py,1,1,0,0,1,1);
+    return { x: px,y: py,rgba: Array.from(context.getImageData(0,0,1,1).data) };
+  } finally { activeCanvases.delete(canvas); }
+}
+
 module.exports = { DEFAULT_OPTIONS, WORKFLOW_DEFAULTS, getImageInfo, processImages, processWorkflow, renderPixelatedPreview,
-  sampleImagePixels, renderCanvasImage, readPortraitRaster };
+  sampleImagePixels, renderCanvasImage, readPortraitRaster, renderToolPreview, readImagePixel, loadImage };

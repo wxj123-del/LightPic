@@ -42,7 +42,7 @@ function setup(overrides = {}) {
   const media = loadMedia(wx);
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/workflow/index'), 'utf8'), {
     Page: (page) => { definition = page; }, wx,
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('image-safety') ? safety : {
+    require: (name) => name.includes('tool-directory') ? require('../miniprogram/utils/tool-directory') : name.includes('media-access') ? media : name.includes('image-engine') ? engine : name.includes('workflow-presets') ? store : name.includes('image-safety') ? safety : {
       addHistory: async (outputs, mode) => { historyCalls.push({ outputs, mode }); return outputs; },
     },
   });
@@ -61,18 +61,16 @@ function setup(overrides = {}) {
 
 const option = (key, value, scope = 'config') => ({ currentTarget: { dataset: { key, scope } }, detail: { value } });
 
-test('local workflow output is shown and writes processing history', async () => {
+test('cloud-approved workflow output is shown and writes processing history', async () => {
   const f = setup();
   await f.page.loadPaths(['/source.png']);
   f.safety.checkImages = async (images, options) => {
-    assert.equal(options.allowLocalProcessing, true);
     assert.equal(options.sources[0].path, '/source.png');
     f.safetyCalls.images.push(images);
     for (const image of images) f.approved.add([image.path, image.size, image.width, image.height].join('|'));
-    return 'local-mode';
+    return 'cloud';
   };
   await f.page.process();
-  assert.equal(f.page.data.localMode, true);
   assert.equal(f.page.data.results.length, 1);
   assert.equal(f.historyCalls.length, 1);
 });
@@ -85,6 +83,7 @@ test('workflow shares an individual result and defers file cleanup until the men
   wx.showShareImageMenu = (args) => { menu = args; };
   const event = { currentTarget: { dataset: { index: 1 } } };
   const sharing = page.shareResult(event);
+  await new Promise(setImmediate);
   assert.equal(menu.path, second.path); assert.equal(page.locked(), true);
   page.onUnload(); assert.deepEqual(removed, []);
   menu.success({}); await sharing;
@@ -315,12 +314,12 @@ test('workflow refuses unapproved sources and checks all distinct enabled waterm
   const texts = [];
   safety.checkText = async (text) => {
     texts.push(text);
-    if (text === '另一水印') throw Object.assign(new Error('水印文字未通过检查'), { code: 'REJECTED' });
+    if (text === '另一水印') throw Object.assign(new Error('内容含违规信息'), { code: 'REJECTED' });
   };
   await page.process();
   assert.deepEqual(texts, ['相同水印', '另一水印']);
   assert.equal(runs.length, 0); assert.equal(historyCalls.length, 0);
-  assert.equal(page.data.busy, false); assert.match(page.data.error, /水印文字未通过/);
+  assert.equal(page.data.busy, false); assert.equal(page.data.error, '内容含违规信息');
 });
 
 test('cancelling workflow watermark checks prevents rendering and releases the busy state', async () => {
@@ -366,4 +365,23 @@ test('unloading during workflow output checks discards late results and expired 
   await other.page.saveResults({ currentTarget: { dataset: {} } });
   assert.equal(other.page.data.saving, false);
   assert.match(other.page.data.error, /重新生成/);
+});
+
+test('workflow save and share stay closed for every non-pass safety outcome', async () => {
+  for (const code of ['UNAVAILABLE', 'TIMEOUT', 'REJECTED', 'REVIEW']) {
+    const { page, wx, safety, result } = setup();
+    const message = ['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : `内容检测${code}`;
+    safety.assertReady = () => { throw Object.assign(new Error(message), { code }); };
+    let nativeCalls = 0;
+    wx.getSetting = () => { nativeCalls += 1; };
+    wx.showShareImageMenu = () => { nativeCalls += 1; };
+    page.data.results = [result];
+    const event = { currentTarget: { dataset: { index: 0 } } };
+    await page.saveResults(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    page.data.error = '';
+    await page.shareResult(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    assert.equal(nativeCalls, 0);
+  }
 });

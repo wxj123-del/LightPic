@@ -1,0 +1,30 @@
+name: lightpic-content-safety
+services:
+  callback:
+    image: lightpic-content-safety:3.0.5-vm
+    build:
+      context: ../..
+      dockerfile: server/content-safety/Dockerfile
+      network: none
+    container_name: lightpic-content-safety
+    labels:
+      com.lightpic.service: content-safety
+    restart: unless-stopped
+    ports:
+      - "80:8080"
+    env_file:
+      - /etc/lightpic/content-safety.env
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

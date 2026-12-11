@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const automator = require('./helpers/ui-automator');
+const { findTool } = require('./helpers/home-tools');
 const crypto = require('node:crypto');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const directory = path.resolve(__dirname, `../artifacts/portrait-smoke${process.env.PORTRAIT_VIEWPORT ? '-' + process.env.PORTRAIT_VIEWPORT : ''}`);
@@ -59,8 +60,8 @@ async function run() {
     wx.showModal = (args) => args.success({ confirm: true });
     wx.request = wx.uploadFile = () => { state.network++; throw new Error('Portrait processing must remain local'); };
   }, alpha);
-  const home = await mini.currentPage(); await until(async () => !!await home.$('.portrait-entrance'), 'portrait entrance');
-  await (await home.$('.portrait-entrance')).tap();
+  const home = await mini.currentPage();
+  await (await findTool(home, 'portrait')).tap();
   await until(async () => (await mini.currentPage()).path === 'pages/portrait/index', 'portrait route');
   let page = await mini.currentPage(); await idle(page); await screenshot('01-import');
   assert.equal(await page.data('supported'), false); await page.callMethod('useDemo'); await idle(page);

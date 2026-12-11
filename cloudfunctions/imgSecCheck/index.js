@@ -9,7 +9,12 @@ exports.main = async (event = {}) => {
   try {
     context = cloud.getWXContext();
     const config = readConfig(process.env);
-    const service = createService({ cloud, store: createCloudStore(cloud.database()), config });
+    const store = createCloudStore(cloud.database());
+    try { await store.recordInvocation(); } catch (error) {
+      // A broken budget blocks new client work, but must not strand callbacks or cleanup.
+      if (context.OPENID) throw error;
+    }
+    const service = createService({ cloud, store, config });
     // Only the platform context selects privileged entry points; request fields cannot grant access.
     if (context.OPENID) return await service.client(event, context);
     if (context.SOURCE === 'wx_trigger' && event.Type === 'Timer' && event.TriggerName === 'contentSafetyCleanup') return await service.cleanup(context);

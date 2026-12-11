@@ -1,45 +1,39 @@
 <view class="home-page">
   <view class="brand-row">
-    <image class="brand-logo" src="/images/logo.png" mode="aspectFit" aria-label="LightPic Tool Logo" />
-    <view class="brand-name">LightPic Tool</view>
+    <view class="brand"><image class="brand-logo" src="/images/ui/aperture.svg" /><text class="brand-name">LightPic Tool</text></view>
+    <button class="icon-button history-link" bindtap="openHistory" aria-label="处理历史" hover-class="control-pressed"><image src="/images/ui/clock.svg" /></button>
   </view>
-
-  <view class="tools-section">
-    <view class="section-heading">
-      <text>图片工具</text>
-      <button class="text-button" bindtap="openDemo" aria-label="使用示例图片"><image src="/images/sample.jpg" class="sample-thumbnail" mode="aspectFill" /><text>试用示例</text><image src="/images/ui/chevron-down.svg" class="chevron" /></button>
-    </view>
-    <view class="tool-grid">
-      <button wx:for="{{tools}}" wx:key="id" class="tool" data-tool="{{item.id}}" bindtap="openTool" hover-class="tool-pressed" aria-label="{{item.name}}">
-        <view class="tool-icon {{item.color}}"><image src="/images/tools/{{item.id}}.svg" /></view>
-        <text class="tool-name">{{item.name}}</text>
-      </button>
-      <button class="tool workflow-tool" bindtap="openBeads" hover-class="tool-pressed" aria-label="拼豆图纸">
-        <view class="tool-icon amber"><image src="/images/tools/beads.svg" /></view>
-        <text class="tool-name">拼豆图纸</text>
-      </button>
-      <button class="tool workflow-tool portrait-entrance" bindtap="openPortrait" hover-class="tool-pressed" aria-label="人像抠图">
-        <view class="tool-icon rose"><image src="/images/tools/portrait.svg" /></view>
-        <text class="tool-name">人像抠图</text>
-      </button>
-      <button class="tool workflow-tool" data-mode="batch" bindtap="openWorkflow" hover-class="tool-pressed" aria-label="批量处理">
-        <view class="tool-icon green"><image src="/images/tools/batch.svg" /></view>
-        <text class="tool-name">批量处理</text>
-      </button>
-      <button class="tool workflow-tool" data-mode="variants" bindtap="openWorkflow" hover-class="tool-pressed" aria-label="一图多规格">
-        <view class="tool-icon blue"><image src="/images/tools/variants.svg" /></view>
-        <text class="tool-name">一图多规格</text>
-      </button>
-    </view>
+  <view class="search-field">
+    <image src="/images/ui/search.svg" />
+    <input class="tool-search" value="{{query}}" bindinput="searchTools" placeholder="搜索工具" placeholder-class="search-placeholder" maxlength="40" confirm-type="search" aria-label="搜索图片工具" />
+    <button wx:if="{{query}}" class="clear-search" bindtap="clearSearch" aria-label="清空搜索"><image src="/images/ui/x.svg" /></button>
   </view>
-
-  <view class="recent-section">
-    <view class="section-heading"><text>最近处理</text><button class="text-button" bindtap="openHistory">全部记录<image src="/images/ui/chevron-down.svg" class="chevron" /></button></view>
-    <view wx:if="{{recent.length}}" class="recent-grid">
-      <button wx:for="{{recent}}" wx:key="id" class="recent-item" data-path="{{item.path}}" bindtap="previewRecent" aria-label="预览{{item.label}}">
-        <view class="recent-preview"><image src="{{item.path}}" mode="aspectFill" /><text class="format-tag">{{item.format}}</text></view>
-        <view class="recent-label">{{item.label}}</view>
-      </button>
+  <block wx:if="{{!query}}">
+    <view class="start-row">
+      <button class="primary start-button" bindtap="startEditing"><image src="/images/ui/plus-white.svg" />选择图片</button>
+      <button class="text-button" bindtap="openDemo">试用示例<image src="/images/ui/arrow-right.svg" /></button>
+    </view>
+    <view class="group-tabs">
+      <button wx:for="{{groups}}" wx:key="id" class="group-tab {{group === item.id ? 'group-active' : ''}}" data-group="{{item.id}}" bindtap="selectGroup" aria-pressed="{{group === item.id}}">{{item.name}}</button>
+    </view>
+  </block>
+  <view wx:else class="search-results">
+    <view class="section-heading"><text>搜索结果</text><text class="section-meta">{{filteredTools.length}} 个工具</text></view>
+    <view wx:if="{{!filteredTools.length}}" class="search-empty"><image src="/images/ui/search.svg" /><text>没有找到相关工具</text><button class="text-button" bindtap="clearSearch">返回工具列表<image src="/images/ui/arrow-right.svg" /></button></view>
+  </view>
+  <view wx:if="{{!query || filteredTools.length}}" class="tool-grid">
+    <button wx:for="{{query ? filteredTools : tools}}" wx:key="id" class="tool" data-tool="{{item.id}}" bindtap="openTool" hover-class="control-pressed" aria-label="{{item.name}}"><view class="tool-icon"><image src="/images/tools/{{item.id}}.svg" /></view><text class="tool-name">{{item.name}}</text></button>
+  </view>
+  <view wx:if="{{!query}}" class="recent-section">
+    <view class="section-heading"><text>最近处理</text><button class="text-button" bindtap="openHistory">全部记录<image src="/images/ui/chevron-right.svg" /></button></view>
+    <view wx:if="{{historyLoading}}" class="empty-recent" role="status"><text>正在读取记录</text></view>
+    <view wx:elif="{{historyError}}" class="empty-recent" role="alert"><image src="/images/ui/circle-alert.svg" /><text>{{historyError}}</text><button class="text-button" bindtap="refreshRecent">重试</button></view>
+    <view wx:elif="{{recent.length}}" class="recent-grid">
+      <view wx:for="{{recent}}" wx:key="id" class="recent-item">
+        <button class="recent-preview" data-path="{{item.path}}" bindtap="previewRecent" aria-label="预览{{item.label}}"><image src="{{item.path}}" mode="aspectFill" /><text class="format-tag">{{item.format}}</text></button>
+        <view class="recent-label">{{item.label}}</view><text class="recent-size">{{item.sizeText}}</text>
+        <button class="recent-edit" data-id="{{item.id}}" bindtap="editRecent" aria-label="继续编辑{{item.label}}">继续编辑<image src="/images/ui/arrow-right.svg" /></button>
+      </view>
     </view>
     <view wx:else class="empty-recent"><image src="/images/ui/clock.svg" /><text>暂无处理记录</text></view>
   </view>

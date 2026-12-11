@@ -1,4 +1,5 @@
 const safety = require('./image-safety');
+const history = require('./history');
 
 function failure(code, message) { return Object.assign(new Error(message), { code, mediaAccess: true }); }
 function active(options) {
@@ -77,9 +78,8 @@ async function recoverPermission(system, options) {
 function verifyForExport(images, options) {
   const finish = () => {
     active(options);
-    const mode = safety.assertReady(images);
+    safety.assertReady(images);
     if (options.assertReady) options.assertReady(images);
-    if (mode === 'local-mode' && options.onLocalMode) options.onLocalMode();
   };
   try { finish(); }
   catch (error) {
@@ -97,7 +97,33 @@ function verifyForExport(images, options) {
   }
 }
 
+async function localImages(images, options) {
+  active(options);
+  if (!Array.isArray(images) || !images.length || images.some((image) => !image || typeof image.path !== 'string' || !image.path)) {
+    throw failure('FILE_MISSING', '图片文件不存在，请重新生成');
+  }
+  const available = [];
+  const exists = (path) => new Promise((resolve) => {
+    try { wx.getFileSystemManager().access({ path, success: () => resolve(true), fail: () => resolve(false) }); }
+    catch (_) { resolve(false); }
+  });
+  for (const image of images) {
+    active(options);
+    if (await exists(image.path)) available.push(image);
+    else {
+      let backup;
+      try { backup = await history.findBackup(image); } catch (_) { /* History is optional; never skip export validation. */ }
+      active(options);
+      if (!backup || !await exists(backup.path)) throw failure('FILE_MISSING', '图片临时文件已失效，请从处理历史选择图片或重新生成');
+      available.push(backup);
+    }
+  }
+  active(options);
+  return available;
+}
+
 async function saveImages(images, options = {}) {
+  images = await localImages(images, options);
   await verifyForExport(images, options);
   const settings = await albumSetting(options);
   active(options);
@@ -115,11 +141,13 @@ async function saveImages(images, options = {}) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       active(options);
       // A permission dialog can outlive the selected result, so recheck before each write.
-      await verifyForExport([image], options);
+      const [current] = await localImages([image], options);
+      await verifyForExport([current], options);
       try {
-        await call('saveImageToPhotosAlbum', { filePath: image.path });
+        await call('saveImageToPhotosAlbum', { filePath: current.path });
         saved += 1;
-        if (options.onSaved) options.onSaved(saved);
+        // View updates must never change the outcome of a completed native write.
+        try { if (options.onSaved) options.onSaved(saved); } catch (_) { /* The returned count remains authoritative. */ }
         break;
       } catch (error) {
         active(options);
@@ -159,6 +187,7 @@ async function chooseImages(count, options = {}) {
 }
 
 async function shareImage(image, options = {}) {
+  [image] = await localImages([image], options);
   const verification = verifyForExport([image], options);
   if (verification) await verification;
   if (typeof wx.showShareImageMenu !== 'function'
@@ -174,4 +203,47 @@ async function shareImage(image, options = {}) {
   }
 }
 
-module.exports = { saveImages, chooseImages, shareImage };
+async function verifyMedia(file, options) {
+  active(options);
+  if (typeof options.assertReady !== 'function') throw failure('UNVERIFIED', '文件尚未完成检测');
+  await options.assertReady(file);
+  active(options);
+}
+
+async function saveVideo(file, options = {}) {
+  await verifyMedia(file, options);
+  const settings = await albumSetting(options);
+  const recovered = new Set();
+  if (settings['scope.writePhotosAlbum'] === false) { await recoverPermission(false, options); recovered.add(false); }
+  if (systemDenied()) { await recoverPermission(true, options); recovered.add(true); }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await verifyMedia(file, options);
+    try { await call('saveVideoToPhotosAlbum', { filePath: file.path }); return; }
+    catch (problem) {
+      active(options);
+      const reason = normalize(problem, '视频保存失败，请检查相册空间后重试');
+      if (!['ALBUM_PERMISSION', 'SYSTEM_PERMISSION'].includes(reason.code)) throw reason;
+      if (typeof wx.getPrivacySetting === 'function') {
+        let privacy;
+        try { privacy = await call('getPrivacySetting'); } catch (_) { /* Keep permission recovery bounded. */ }
+        if (privacy && privacy.needAuthorization) throw failure('PRIVACY_DENIED', '尚未同意隐私保护指引，请稍后重试');
+      }
+      const current = await albumSetting(options);
+      const system = systemDenied() || reason.code === 'SYSTEM_PERMISSION' || current['scope.writePhotosAlbum'] === true;
+      if (recovered.has(system)) throw reason;
+      await recoverPermission(system, options); recovered.add(system);
+    }
+  }
+}
+
+async function shareFile(file, options = {}) {
+  await verifyMedia(file, options);
+  if (typeof wx.shareFileMessage !== 'function') throw failure('SHARE_UNSUPPORTED', '当前微信不支持文件导出，请升级微信');
+  try { await call('shareFileMessage', { filePath: file.path, fileName: file.name }); }
+  catch (problem) {
+    if (/cancel/i.test(problem && (problem.errMsg || problem.message) || '')) throw failure('CANCELLED', '已取消导出');
+    throw failure('SHARE_FAILED', '无法导出文件，请重试');
+  }
+}
+
+module.exports = { saveImages, chooseImages, shareImage, saveVideo, shareFile };

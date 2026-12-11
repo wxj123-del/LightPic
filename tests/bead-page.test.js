@@ -45,15 +45,12 @@ function setup(overrides = {}) {
 }
 const event = (dataset, value) => ({ currentTarget: { dataset }, detail: { value } });
 
-test('local bead patterns and outputs write drafts and processing history', async () => {
+test('cloud-approved bead patterns and outputs write drafts and processing history', async () => {
   const f = setup();
-  f.page.data.localMode = true;
   f.install();
   assert.equal(f.drafts.length, 1);
-  f.safety.checkImages = async (_, options) => { assert.equal(options.allowLocalProcessing, true); return 'local-mode'; };
   await f.page.exportPattern();
   assert.ok(f.page.data.results.length);
-  assert.equal(f.page.data.localMode, true);
   assert.equal(f.persisted.length, 1);
   f.page.onUnload();
   assert.ok(f.drafts.length >= 1);
@@ -121,6 +118,7 @@ test('share opens the selected result without album authorization and defers cle
   wx.getSetting = () => { throw new Error('sharing must not request album permission'); };
   let menu; wx.showShareImageMenu = (options) => { menu = options; };
   const output = page.data.results[1]; const sharing = page.shareResult(event({ index: 1 }));
+  await new Promise(setImmediate);
   assert.equal(menu.path, output.path); assert.equal(page.locked(), true);
   page.onUnload(); assert.equal(removed.length, 0); menu.success({}); await sharing;
   assert.deepEqual(removed, Array.from(page.data.results, (item) => item.path));
@@ -134,6 +132,25 @@ test('cancelled or failed sharing preserves the result and restores editing cont
     assert.equal(page.data.results.length, 2); assert.equal(removed.length, 0);
   }
   page.onUnload();
+});
+
+test('bead exports cannot reach album or image sharing without a pass verdict', async () => {
+  for (const code of ['UNAVAILABLE', 'TIMEOUT', 'REJECTED', 'REVIEW']) {
+    const { page, wx, safety, install } = setup(); install(); await page.exportPattern();
+    const message = ['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : `内容检测${code}`;
+    safety.assertReady = () => { throw Object.assign(new Error(message), { code }); };
+    let nativeCalls = 0;
+    wx.getSetting = () => { nativeCalls += 1; };
+    wx.showShareImageMenu = () => { nativeCalls += 1; };
+    const event = { currentTarget: { dataset: { index: 0 } } };
+    await page.saveResults(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    page.data.error = '';
+    await page.shareResult(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    assert.equal(nativeCalls, 0);
+    page.onUnload();
+  }
 });
 
 test('stroke interpolation fills crossed cells and a cancelled touch commits exactly one undo step', () => {

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createCanvas, Image, loadImage } = require('@napi-rs/canvas');
-const { processImages, processWorkflow, getImageInfo, renderPixelatedPreview, readPortraitRaster, renderCanvasImage } = require('../miniprogram/utils/image-engine');
+const { processImages, processWorkflow, getImageInfo, renderPixelatedPreview, readPortraitRaster, renderCanvasImage,renderToolPreview,readImagePixel } = require('../miniprogram/utils/image-engine');
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lightpic-pixels-'));
 let sequence = 0;
@@ -71,6 +71,103 @@ function assertPixelsEqual(actual, expected) {
 }
 
 const colors = [[223, 54, 64], [42, 162, 86], [54, 98, 212], [234, 179, 47], [143, 74, 178], [30, 170, 182], [237, 108, 52], [122, 181, 54], [219, 93, 150]];
+test('color adjustments write actual RGB values, preserve alpha and share the preview renderer',async()=>{
+  const {canvas}=nativePlatform(),source=fixture('adjustments',4,2,()=>[50,100,150,255]);
+  for(const [values,expected] of [[{brightness:20},[101,151,201,255]],[{saturation:-100},[93,93,93,255]],[{warmth:100},[80,100,120,255]],[{filter:'invert'},[205,155,105,255]]]){
+    const result=(await processImages(canvas,[source],{tool:'adjust',format:'png',...values}))[0];
+    assert.deepEqual(rgba(await pixels(result.path),0,0),expected);
+    await renderToolPreview(canvas,source,{tool:'adjust',format:'png',...values});
+    assert.deepEqual(Array.from(canvas.getContext('2d').getImageData(0,0,1,1).data),expected);
+  }
+  const alpha=fixture('adjust-alpha',2,2,()=>[100,50,0,128]);
+  const output=(await processImages(canvas,[alpha],{tool:'adjust',format:'png',brightness:20}))[0];
+  assert.equal(rgba(await pixels(output.path),0,0)[3],128);
+});
+
+test('new filters differ in color and match live preview and export', async () => {
+  const { canvas } = nativePlatform();
+  const source = fixture('filter-presets', 8, 6, (x, y) => [80 + x, 110 + y, 155 - y, 255]);
+  const variants = new Set();
+  for (const filter of ['warm', 'cool', 'soft', 'vivid']) {
+    const options = { tool: 'adjust', format: 'png', filter };
+    const [result] = await processImages(canvas, [source], options);
+    await renderToolPreview(canvas, source, options);
+    const output = await pixels(result.path);
+    assertPixelsEqual(output.data, canvas.getContext('2d').getImageData(0, 0, 8, 6).data);
+    variants.add(rgba(output, 0, 0).join(','));
+  }
+  assert.equal(variants.size, 4);
+  await assert.rejects(processImages(canvas, [source], { tool: 'adjust', filter: 'unknown' }), /滤镜无效/);
+});
+
+test('auto enhance meters each batch image independently and retains pixel opacity', async () => {
+  const { canvas } = nativePlatform();
+  const dark = fixture('auto-dark', 5, 4, x => [45, 50, 55, x === 0 ? 0 : 255]);
+  const bright = fixture('auto-bright', 5, 4, () => [225, 230, 235, 255]);
+  const options = { tool: 'adjust', format: 'png', autoEnhance: true };
+  const results = await processImages(canvas, [dark, bright], options);
+  const shadows = await pixels(results[0].path), highlights = await pixels(results[1].path);
+  assert.equal(rgba(shadows, 0, 0)[3], 0);
+  assert.ok(rgba(shadows, 2, 0)[1] > 50);
+  assert.ok(rgba(highlights, 2, 0)[1] < 230);
+  await renderToolPreview(canvas, dark, options);
+  assertPixelsEqual(shadows.data, canvas.getContext('2d').getImageData(0, 0, 5, 4).data);
+});
+
+test('local repair reconstructs a simple gradient including selections touching an edge', async () => {
+  const { canvas } = nativePlatform();
+  const gradient = (x, y) => [40 + 4 * x, 80 + 3 * y, 135, 255];
+  for (const x of [0, 4]) {
+    const crop = { x, y: 3, width: 5, height: 4 };
+    const edited = (col, row) => col >= x && col < x + 5 && row >= 3 && row < 7;
+    const source = fixture('repair-' + x, 16, 12, (col, row) => edited(col, row) ? [255, 255, 255, 255] : gradient(col, row));
+    const options = { tool: 'redact', format: 'png', redactMode: 'repair', crop };
+    const [result] = await processImages(canvas, [source], options);
+    assert.match(result.label, /去水印/);
+    const output = await pixels(result.path);
+    await renderToolPreview(canvas, source, options);
+    assertPixelsEqual(output.data, canvas.getContext('2d').getImageData(0, 0, 16, 12).data);
+    for (let row = 0; row < 12; row++) for (let col = 0; col < 16; col++) {
+      const actual = rgba(output, col, row), expected = gradient(col, row);
+      if (!edited(col, row) || x > 0) assert.deepEqual(actual, expected);
+      else assert.ok(actual.every((value, n) => Math.abs(value - expected[n]) < 12), 'repair near an edge should keep the gradient');
+    }
+    await assert.rejects(processImages(canvas, [source], { ...options, crop: { x: 0, y: 0, width: 16, height: 12 } }), /保留周围背景/);
+  }
+});
+
+test('local redaction changes only the selected area and solid coverage includes scaled boundary pixels',async()=>{
+  const {canvas}=nativePlatform(),source=fixture('redaction',8,4,(x)=>[x*20,80,160,255]);
+  const result=(await processImages(canvas,[source],{tool:'redact',format:'png',redactMode:'solid',color:'#000000',crop:{x:2,y:1,width:3,height:2}}))[0];
+  const image=await pixels(result.path);
+  for(let y=0;y<4;y++)for(let x=0;x<8;x++)assert.deepEqual(rgba(image,x,y),x>=2&&x<5&&y>=1&&y<3?[0,0,0,255]:[x*20,80,160,255]);
+  const mosaic=(await processImages(canvas,[source],{tool:'redact',format:'png',pixelSize:4,crop:{x:2,y:1,width:4,height:2}}))[0];
+  const masked=await pixels(mosaic.path);assert.deepEqual(rgba(masked,2,1),rgba(masked,5,2));assert.deepEqual(rgba(masked,0,0),[0,80,160,255]);
+  const large=fixture('redact-scaled',5001,4,x=>x===1?[255,0,0,255]:[255,255,255,255]);
+  const scaled=await pixels((await processImages(canvas,[large],{tool:'redact',format:'png',redactMode:'solid',color:'#000000',crop:{x:1,y:0,width:1,height:4}}))[0].path);
+  assert.deepEqual(rgba(scaled,0,0),[0,0,0,255]);assert.deepEqual(rgba(scaled,1,0),[0,0,0,255]);assert.deepEqual(rgba(scaled,2,0),[255,255,255,255]);
+  await assert.rejects(processImages(canvas,[source],{tool:'redact',crop:{x:1,y:1,width:2,height:2},rotation:90}));
+});
+test('borders retain image proportions and round/circle outputs contain true transparent corners',async()=>{
+  const {canvas}=nativePlatform(),source=fixture('framed',8,4,()=>[200,20,30,255]);
+  const border=await pixels((await processImages(canvas,[source],{tool:'border',format:'png',borderPadding:25,borderRatio:'square',background:'#ffffff'}))[0].path);
+  assert.deepEqual([border.width,border.height],[10,10]);assert.deepEqual(rgba(border,0,0),[255,255,255,255]);assert.deepEqual(rgba(border,1,3),[200,20,30,255]);
+  const circle=await pixels((await processImages(canvas,[source],{tool:'round',format:'png',roundShape:'circle'}))[0].path);
+  assert.deepEqual([circle.width,circle.height],[4,4]);assert.ok(rgba(circle,0,0)[3]<255);assert.deepEqual(rgba(circle,2,2),[200,20,30,255]);
+  const rounded=await pixels((await processImages(canvas,[fixture('rounded',20,20,()=>[0,0,255,255])],{tool:'round',format:'png',roundRadius:50}))[0].path);
+  assert.equal(rgba(rounded,0,0)[3],0);assert.deepEqual(rgba(rounded,10,10),[0,0,255,255]);
+});
+test('photo presets crop to their aspect instead of stretching the entire source',async()=>{
+  const {canvas}=nativePlatform(),source=fixture('photo-spec',12,4,x=>x<4?[255,0,0,255]:x<8?[0,255,0,255]:[0,0,255,255]);
+  const result=await pixels((await processImages(canvas,[source],{tool:'photo',format:'png',specWidth:4,specHeight:4}))[0].path);
+  assert.deepEqual([result.width,result.height],[4,4]);assert.deepEqual(rgba(result,0,0),[0,255,0,255]);assert.deepEqual(rgba(result,3,3),[0,255,0,255]);
+});
+test('the color picker reads the original pixel rather than a scaled preview',async()=>{
+  const {canvas,exports}=nativePlatform(),source=fixture('pixel-inspector',100,2,x=>x===99?[255,0,0,255]:[0,0,0,255]);
+  assert.deepEqual(await readImagePixel(canvas,source,99,1),{x:99,y:1,rgba:[255,0,0,255]});
+  assert.deepEqual((await readImagePixel(canvas,source,1000,0)).rgba,[255,0,0,255]);
+  await assert.rejects(readImagePixel(canvas,source,NaN,0));assert.equal(exports.length,0);
+});
 test('portrait decoding bounds large images, preserves aspect/alpha and exports actual transparent PNG', async () => {
   const { canvas } = nativePlatform();
   const large = fixture('portrait-large', 2560, 1440, () => [0, 0, 200, 128]);

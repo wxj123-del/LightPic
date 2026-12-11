@@ -93,12 +93,62 @@ test('unavailable results and inactive pages never open a share menu', async () 
   assert.equal(calls, 0);
 });
 
+for (const code of ['CLOUD_EXPIRED', 'UNAVAILABLE', 'TIMEOUT', 'REJECTED', 'REVIEW']) {
+  test(`${code} cannot reach native album or image-share APIs`, async () => {
+    const f = setup();
+    let nativeCalls = 0;
+    f.safety.assertReady = () => { throw Object.assign(new Error('approval expired'), { code: 'UNVERIFIED' }); };
+    f.safety.checkImages = async () => { throw Object.assign(new Error(['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : '内容检测未完成'), { code }); };
+    f.wx.getSetting = () => { nativeCalls += 1; };
+    f.wx.showShareImageMenu = () => { nativeCalls += 1; };
+    await assert.rejects(f.media.saveImages(images, f.options), { code });
+    await assert.rejects(f.media.shareImage(images[0], f.options), { code });
+    assert.equal(nativeCalls, 0);
+  });
+}
+
 test('first album save lets WeChat request permission; granted saves never open settings', async () => {
   for (const granted of [undefined, true]) {
     const f = setup(); f.state.album = granted;
     assert.equal(await f.media.saveImages(images, f.options), 2);
     assert.deepEqual(f.calls, ['/one.jpg', '/two.jpg']);
   }
+});
+
+test('a throwing progress observer cannot turn a successful native save into failure or a duplicate', async () => {
+  const f = setup();
+  const count = await f.media.saveImages(images, { ...f.options, onSaved() { throw new Error('view detached'); } });
+  assert.equal(count, 2);
+  assert.deepEqual(f.calls, ['/one.jpg', '/two.jpg']);
+});
+
+test('expired temporary files use the persistent copy only after its own moderation approval', async () => {
+  const f = setup();
+  const backup = { path: '/data/history.png', width: 1, height: 1, size: 10 };
+  f.wx.getFileSystemManager().access = (args) => args.path === backup.path ? args.success({}) : args.fail({});
+  let approved = false;
+  f.safety.assertReady = (items) => {
+    assert.equal(items[0].path, backup.path);
+    if (!approved) throw Object.assign(new Error('needs moderation'), { code: 'NOT_CHECKED' });
+  };
+  f.safety.checkImages = async (items) => { assert.equal(items[0].path, backup.path); f.calls.push('moderation'); approved = true; };
+  const media = loadMedia(f.wx, f.safety, { async findBackup() { return backup; } });
+  assert.equal(await media.saveImages([images[0]], f.options), 1);
+  assert.deepEqual(f.calls, ['moderation', backup.path]);
+  f.calls.length = 0; approved = false;
+  f.safety.checkImages = async () => { throw Object.assign(new Error('内容含违规信息'), { code: 'REJECTED' }); };
+  await assert.rejects(media.saveImages([images[0]], f.options), { code: 'REJECTED' });
+  assert.deepEqual(f.calls, []);
+});
+
+test('a missing local file without a backup never reaches permissions or native export', async () => {
+  const f = setup();
+  f.wx.getFileSystemManager().access = (args) => args.fail({});
+  f.wx.getSetting = () => f.calls.push('permission');
+  f.wx.showShareImageMenu = () => f.calls.push('share');
+  await assert.rejects(f.media.saveImages(images, f.options), { code: 'FILE_MISSING' });
+  await assert.rejects(f.media.shareImage(images[0], f.options), { code: 'FILE_MISSING' });
+  assert.deepEqual(f.calls, []);
 });
 
 test('previous denial opens mini program settings and continues only after authorization', async () => {

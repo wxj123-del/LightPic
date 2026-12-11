@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const automator = require('./helpers/ui-automator');
+const { findTool } = require('./helpers/home-tools');
 const { loadImage, createCanvas } = require('@napi-rs/canvas');
 
 const directory = path.resolve(__dirname, '../artifacts/beads-smoke');
@@ -92,8 +93,7 @@ async function run() {
   });
   report.system = await mini.systemInfo(); report.testedAt = new Date().toISOString();
   let home = await mini.currentPage();
-  await until(async () => !!await home.$('.workflow-tool'), 'home tools render');
-  const entrance = await home.$('.workflow-tool');
+  const entrance = await findTool(home, 'beads');
   assert.ok(entrance, 'home needs a dedicated beads entrance'); assert.match(await entrance.text(), /拼豆图纸/); await entrance.tap();
   await until(async () => (await mini.currentPage()).path === 'pages/beads/index', 'home navigation');
   let page = await mini.currentPage();

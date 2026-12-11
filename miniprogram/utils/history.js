@@ -6,9 +6,18 @@ const TOOL_NAMES = {
   watermark: '添加水印', grid: '九宫格', collage: '图片拼接', convert: '格式转换',
   pixelate: '像素化', beads: '拼豆图纸', portrait: '人像抠图',
   batch: '批量处理', variants: '多规格输出',
+  annotate: '截图标注', stitch: '聊天长截图', idprint: '证件照排版',
+  repair: '去水印',
 };
 
 let pending = Promise.resolve();
+const backups = new Map();
+const resultKey = (image) => JSON.stringify([image.path, image.width, image.height, image.size]);
+
+function pruneBackups(entries) {
+  const paths = new Set(entries.map((entry) => entry.path));
+  for (const [key, entry] of backups) if (!paths.has(entry.path)) backups.delete(key);
+}
 
 function serialize(action) {
   const next = pending.then(action, action);
@@ -70,6 +79,7 @@ async function validEntries() {
     }
   }
   if (valid.length !== stored.length) wx.setStorageSync(STORAGE_KEY, valid);
+  pruneBackups(valid);
   return valid;
 }
 
@@ -89,6 +99,7 @@ function addHistory(results, tool) {
     }
     const added = [];
     const copiedPaths = [];
+    const copiedSources = [];
     let addedBytes = 0;
     try {
       for (let index = 0; index < inputs.length; index += 1) {
@@ -106,6 +117,7 @@ function addHistory(results, tool) {
         const path = directory() + '/' + id + '.' + extension;
         await callFile('copyFile', { srcPath: source, destPath: path });
         copiedPaths.push(path);
+        copiedSources.push(resultKey(result));
         addedBytes += size;
         added.push({
           id, path, width: Number(result.width) || 0, height: Number(result.height) || 0,
@@ -124,6 +136,10 @@ function addHistory(results, tool) {
         } else removed.push(entry);
       }
       wx.setStorageSync(STORAGE_KEY, keep);
+      pruneBackups(keep);
+      added.forEach((entry, index) => {
+        if (keep.some((saved) => saved.id === entry.id)) backups.set(copiedSources[index], entry);
+      });
       for (const entry of removed) await unlinkOwned(entry.path);
       return added.filter((entry) => keep.some((saved) => saved.id === entry.id)).map(decorate);
     } catch (error) {
@@ -138,6 +154,7 @@ function removeHistory(id) {
     const entries = await validEntries();
     const removed = entries.filter((entry) => entry.id === id);
     wx.setStorageSync(STORAGE_KEY, entries.filter((entry) => entry.id !== id));
+    pruneBackups(entries.filter((entry) => entry.id !== id));
     for (const entry of removed) await unlinkOwned(entry.path);
   });
 }
@@ -146,8 +163,17 @@ function clearHistory() {
   return serialize(async () => {
     const entries = readStored();
     wx.setStorageSync(STORAGE_KEY, []);
+    backups.clear();
     for (const entry of entries) await unlinkOwned(entry.path);
   });
 }
 
-module.exports = { listHistory, addHistory, removeHistory, clearHistory };
+function findBackup(image) {
+  return serialize(async () => {
+    await validEntries();
+    const entry = backups.get(resultKey(image));
+    return entry ? Object.assign({}, entry) : null;
+  });
+}
+
+module.exports = { listHistory, addHistory, removeHistory, clearHistory, findBackup };

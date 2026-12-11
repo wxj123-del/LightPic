@@ -1,11 +1,32 @@
-page { background: #f5f6f7; color: #202522; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; font-size: 14px; line-height: 1.5; letter-spacing: 0; }
-view, button, input, text, image, scroll-view { box-sizing: border-box; }
-button { margin: 0; padding: 0; border-radius: 6px; font-size: 14px; line-height: 1.5; background: transparent; color: inherit; }
+page {
+  --surface: #ffffff;
+  --surface-soft: #f5f5f6;
+  --surface-pressed: #ebebed;
+  --text: #252528;
+  --text-secondary: #626269;
+  --text-muted: #73737a;
+  --border: #e5e5e8;
+  --border-strong: #c9c9cf;
+  background: var(--surface);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+view, button, input, text, image, scroll-view, label { box-sizing: border-box; }
+button { display: flex; align-items: center; justify-content: center; text-align: center; margin: 0; padding: 0; border-radius: 6px; font-size: 13px; line-height: 1.5; background: transparent; color: inherit; }
 button::after { border: 0; }
+button > image { display: block; flex-shrink: 0; }
 button:not([size='mini']) { width: auto; margin: 0; padding: 0; }
-button[disabled] { color: #8a938e; background: #e9edeb; }
+button[disabled] { color: var(--text-muted); background: var(--surface-soft); opacity: .5; }
 button[loading] { opacity: .75; }
+button[loading]::before { margin: 0; flex-shrink: 0; align-self: center; }
+button[loading] > image { display: none; }
 .icon { width: 20px; height: 20px; flex-shrink: 0; }
-.primary { background: #137d68; color: #fff; font-weight: 600; }
-.muted { color: #758078; }
-.local-mode-notice { padding: 10px 0; color: #765b16; font-size: 13px; line-height: 1.6; overflow-wrap: break-word; }
+.primary { background: var(--text); color: var(--surface); font-weight: 600; }
+button.primary[disabled] { background: var(--text); color: var(--surface); }
+.muted { color: var(--text-muted); }
+.icon-button { position: relative; }
+.icon-button:active { background: var(--surface-pressed); }
+input { min-width: 0; color: var(--text); }

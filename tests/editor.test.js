@@ -37,7 +37,7 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
     },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/editor/index.js'), 'utf8'), {
-    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('image-safety') ? safety : name.includes('history') ? history : geometry,
+    require: (name) => name.includes('media-access') ? media : name.includes('image-engine') ? Object.assign({}, engine, overrides) : name.includes('image-effects') ? require('../miniprogram/utils/image-effects') : name.includes('image-safety') ? safety : name.includes('history') ? history : geometry,
     wx: platform, Page: (value) => { definition = value; }, ...timers,
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });
@@ -55,26 +55,41 @@ function pageWith(overrides = {}, timers = { setTimeout, clearTimeout }) {
   return { page, calls, platform, safety, safetyCalls, approved };
 }
 
-test('local editor results can enter history and be saved with the local mode indicator', async () => {
-  const output = { path: '/local.png', width: 100, height: 100, size: 1000, format: 'png' };
+test('cloud-approved editor results can enter history and be saved', async () => {
+  const output = { path: '/approved.png', width: 100, height: 100, size: 1000, format: 'png' };
   const f = pageWith({ processImages: async () => [output] });
-  f.safety.checkImages = async (_images, options) => {
-    assert.equal(options.allowLocalProcessing, true);
+  f.safety.checkImages = async (images, options) => {
     assert.ok(options.sources.length);
-    return 'local-mode';
+    images.forEach((image) => f.approved.add([image.path, image.size, image.width, image.height].join('|')));
+    return 'cloud';
   };
-  f.safety.assertReady = () => 'local-mode';
   const saves = [];
   f.platform.getSetting = (args) => args.success({ authSetting: { 'scope.writePhotosAlbum': true } });
   f.platform.saveImageToPhotosAlbum = (args) => { saves.push(args.filePath); args.success({}); };
   await f.page.process();
-  assert.equal(f.page.data.localMode, true);
   assert.equal(f.page.data.results.length, 1);
   assert.equal(f.calls.filter(Array.isArray).length, 1);
   await f.page.saveResults({ currentTarget: { dataset: { index: 0 } } });
   assert.equal(f.page.data.results.length, 1);
   assert.deepEqual(saves, [output.path]);
   assert.equal(f.page.data.error, '');
+});
+
+test('home opens repair directly and automatic enhancement can be turned off and reset', async () => {
+  const { page } = pageWith();
+  page.schedulePixelPreview = () => {};
+  page.onLoad({ tool: 'redact', effect: 'repair' });
+  assert.equal(page.data.options.redactMode, 'repair');
+  await page.resetOptions();
+  assert.equal(page.data.options.redactMode, 'repair');
+  page.setTool('adjust');
+  assert.equal(page.data.filters.length, 8);
+  for (const value of [true, false, true]) {
+    page.toggleAutoEnhance({ detail: { value } });
+    assert.equal(page.data.options.autoEnhance, value);
+  }
+  await page.resetOptions();
+  assert.equal(page.data.options.autoEnhance, false);
 });
 
 test('editor shares the selected result, locks edits and preserves images when sharing is cancelled', async () => {
@@ -85,7 +100,9 @@ test('editor shares the selected result, locks edits and preserves images when s
   platform.showShareImageMenu = (args) => { menu = args; };
   const event = { currentTarget: { dataset: { index: 0 } } };
   const sharing = page.shareResult(event);
-  assert.equal(page.data.sharing, true); assert.equal(menu.path, result.path);
+  assert.equal(page.data.sharing, true);
+  await new Promise(setImmediate);
+  assert.equal(menu.path, result.path);
   page.updateOption('quality', 20); await page.saveResults(event);
   assert.notEqual(page.data.options.quality, 20);
   assert.equal(page.data.results.length, 1);
@@ -168,14 +185,16 @@ test('saving or importing locks editing handlers and target selectors', () => {
   }
 });
 
-test('collage preview rectangles use the export layout including gaps', () => {
+test('collage preview fits the measured stage and uses the export layout including gaps', () => {
   const { page } = pageWith();
   page.data.tool = 'collage'; page.data.options.collageLayout = 'vertical';
   page.data.images = [page.data.active, Object.assign({}, page.data.active, { id: 'b' })];
+  page._previewBounds = { width: 311, height: 156 };
   page.updateCollage();
   const plan = geometry.collagePlan(2, page.data.options);
-  const scale = Math.min(311 / plan.width, 268 / plan.height);
+  const scale = Math.min(311 / plan.width, 156 / plan.height);
   assert.equal(page.data.collageCells.length, 2);
+  assert.ok(page.data.collageStyle.includes(`height:${plan.height * scale}px`));
   assert.ok(page.data.collageCells[1].style.includes(`top:${plan.cells[1].y * scale}px`));
 });
 
@@ -365,14 +384,15 @@ test('image checks keep candidates private, report progress and allow retry afte
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(page.data.importProgress, 50);
     assert.equal(page.data.importLabel, '正在检查第 2 张');
-    rejectCheck(Object.assign(new Error('图片未通过检查'), { code }));
+    const message = ['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : '图片检查暂未完成';
+    rejectCheck(Object.assign(new Error(message), { code }));
     await importing;
     assert.equal(page.data.images[0], original);
     assert.equal(page.data.importing, false);
     assert.equal(page.data.importCanRetry, true);
     assert.equal(page.data.importStatus, 'failed');
     page.updateOption('quality', 65);
-    assert.equal(page.data.importError, '图片未通过检查');
+    assert.equal(page.data.importError, message);
     safety.checkImages = pass;
     await page.retryImport();
     assert.equal(page.data.images[0].path, '/candidate.jpg');
@@ -420,10 +440,10 @@ test('watermark rejection and cancellation block both rendering and history writ
   let runs = 0;
   const { page, safety, calls } = pageWith({ processImages: async () => { runs += 1; return []; } });
   page.data.tool = 'watermark';
-  safety.checkText = async () => { throw Object.assign(new Error('水印文字未通过检查'), { code: 'REJECTED' }); };
+  safety.checkText = async () => { throw Object.assign(new Error('内容含违规信息'), { code: 'REJECTED' }); };
   await page.process();
   assert.equal(runs, 0); assert.equal(calls.length, 0);
-  assert.equal(page.data.busy, false); assert.match(page.data.error, /水印文字未通过/);
+  assert.equal(page.data.busy, false); assert.equal(page.data.error, '内容含违规信息');
   let finish;
   safety.checkText = () => new Promise((resolve) => { finish = resolve; });
   const processing = page.process();
@@ -442,10 +462,11 @@ test('generated outputs stay private until approved and rejected results are rem
   assert.equal(page.data.busy, true);
   assert.equal(page.data.results.length, 0);
   assert.equal(calls.length, 0);
-  rejectCheck(Object.assign(new Error('处理结果未通过检查'), { code: 'REJECTED' }));
+  rejectCheck(Object.assign(new Error('内容含违规信息'), { code: 'REJECTED' }));
   await processing;
   assert.equal(page.data.busy, false);
   assert.equal(page.data.results.length, 0);
+  assert.equal(page.data.error, '内容含违规信息');
   assert.deepEqual(calls, [{ deleted: '/rendered.jpg' }]);
 });
 
@@ -489,4 +510,28 @@ test('album denial keeps editor outputs available and retry saves after authoriz
   await page.saveResults(event);
   assert.equal(saved, 1);
   assert.equal(page.data.error, '');
+});
+
+test('editor save and share stay closed for every non-pass safety outcome', async () => {
+  for (const code of ['UNAVAILABLE', 'TIMEOUT', 'REJECTED', 'REVIEW']) {
+    const { page, platform, safety } = pageWith();
+    const result = { ...page.data.active, path: `/blocked-${code}.png` };
+    const message = ['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : `内容检测${code}`;
+    safety.assertReady = () => { throw Object.assign(new Error(message), { code }); };
+    let nativeCalls = 0;
+    platform.getSetting = () => { nativeCalls += 1; };
+    platform.showShareImageMenu = () => { nativeCalls += 1; };
+    const event = { currentTarget: { dataset: { index: 0 } } };
+    page.data.results = [result];
+    await page.saveResults(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    else {
+      assert.equal(page.data.results.length, 1, 'temporary moderation failures must preserve the generated result');
+      assert.match(page.data.error, /重试/);
+    }
+    page.data.results = [result]; page.data.error = '';
+    await page.shareResult(event);
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    assert.equal(nativeCalls, 0);
+  }
 });

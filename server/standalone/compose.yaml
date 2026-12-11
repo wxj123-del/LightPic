@@ -1,0 +1,32 @@
+name: lightpic-safety-standalone
+services:
+  api:
+    image: lightpic-safety-standalone:3.0.5
+    build:
+      context: ../..
+      dockerfile: server/standalone/Dockerfile
+      network: none
+    container_name: lightpic-safety-standalone
+    labels:
+      com.lightpic.service: standalone
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:8080"
+    env_file:
+      - /etc/lightpic/standalone.env
+    volumes:
+      - /var/lib/lightpic-safety:/data
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 0.75
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

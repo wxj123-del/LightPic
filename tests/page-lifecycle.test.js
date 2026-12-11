@@ -9,7 +9,7 @@ function setup(name, history) {
   const calls = [];
   vm.runInNewContext(fs.readFileSync(require.resolve(`../miniprogram/pages/${name}/index`), 'utf8'), {
     Page: (page) => { definition = page; },
-    require: (path) => path.includes('/history') ? history : {},
+    require: (path) => path.includes('/history') ? history : path.includes('tool-directory') ? require('../miniprogram/utils/tool-directory') : {},
     wx: { showToast: () => calls.push('toast'), showModal: (options) => { modal = options; } },
   });
   const page = Object.assign({}, definition, { data: structuredClone(definition.data) });

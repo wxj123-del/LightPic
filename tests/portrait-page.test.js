@@ -44,14 +44,11 @@ function setup() {
   return { page, load, wx, check, engine, history, removed, saved, sessions, support, raster };
 }
 
-test('local portrait processing persists the generated result', async () => {
+test('cloud-approved portrait processing persists the generated result', async () => {
   const f = setup();
-  f.check.checkImages = async (_, options) => { assert.equal(options.allowLocalProcessing, true); return 'local-mode'; };
   await f.load();
-  assert.equal(f.page.data.localMode, true);
   await f.page.exportResult();
   assert.ok(f.page.data.result);
-  assert.equal(f.page.data.localMode, true);
   assert.equal(f.saved.length, 1);
   f.page.onUnload();
 });
@@ -121,7 +118,9 @@ test('sharing needs no album permission, locks editing and defers file cleanup u
   const { page, load, wx, removed } = setup(); await load(); await page.exportResult();
   wx.getSetting = () => { throw new Error('sharing must not ask album access'); };
   let menu; wx.showShareImageMenu = (args) => { menu = args; };
-  const result = page.data.result; const pending = page.shareResult(); assert.equal(menu.path, result.path);
+  const result = page.data.result; const pending = page.shareResult();
+  await new Promise(setImmediate);
+  assert.equal(menu.path, result.path);
   page.setBackground(event({ color: '#ffffff' })); assert.equal(page.data.background, '');
   page.onUnload(); assert.equal(removed.length, 0); menu.success({}); await pending; assert.deepEqual(removed, [result.path]);
 });
@@ -133,6 +132,24 @@ test('share cancel/failure preserves PNG; background changes invalidate it', asy
     await page.shareResult(); assert.equal(page.data.result, result); assert.equal(page.data.sharing, false);
   }
   page.setBackground(event({ color: '#ffffff' })); assert.equal(page.data.result, null); page.onUnload();
+});
+
+test('portrait exports cannot reach album or image sharing without a pass verdict', async () => {
+  for (const code of ['UNAVAILABLE', 'TIMEOUT', 'REJECTED', 'REVIEW']) {
+    const { page, load, wx, check } = setup(); await load(); await page.exportResult();
+    const message = ['REJECTED', 'REVIEW'].includes(code) ? '内容含违规信息' : `内容检测${code}`;
+    check.assertReady = () => { throw Object.assign(new Error(message), { code }); };
+    let nativeCalls = 0;
+    wx.getSetting = () => { nativeCalls += 1; };
+    wx.showShareImageMenu = () => { nativeCalls += 1; };
+    await page.saveResult();
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    page.data.error = '';
+    await page.shareResult();
+    if (['REJECTED', 'REVIEW'].includes(code)) assert.equal(page.data.error, '内容含违规信息');
+    assert.equal(nativeCalls, 0);
+    page.onUnload();
+  }
 });
 
 test('coincident pinch points and invalid zoom cannot corrupt the viewport', async () => {

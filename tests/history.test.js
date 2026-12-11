@@ -82,6 +82,19 @@ test('concurrent additions preserve every result and serialize file writes', asy
   assert.equal(state.ownedFiles().length, 5);
 });
 
+test('backup lookup keeps exact result identity and drops evicted or deleted copies', async () => {
+  const state = platform();
+  const source = state.source('/tmp/output.jpg');
+  const [entry] = await state.api.addHistory([source], 'crop');
+  assert.equal((await state.api.findBackup(source)).path, entry.path);
+  assert.equal(await state.api.findBackup({ ...source, size: source.size + 1 }), null);
+  await state.api.removeHistory(entry.id);
+  assert.equal(await state.api.findBackup(source), null);
+  await state.api.addHistory([source], 'crop');
+  await state.api.addHistory(Array.from({ length: 20 }, (_, i) => state.source(`/tmp/new-${i}.png`)), 'crop');
+  assert.equal(await state.api.findBackup(source), null);
+});
+
 test('twenty-entry cap removes old copies without deleting sources', async () => {
   const state = platform();
   const source = state.source('/tmp/output.jpg');

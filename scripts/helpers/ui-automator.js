@@ -14,17 +14,26 @@ async function instrument(app) {
         state.cloud[name] = wx.cloud[name];
         wx.cloud[name] = () => { throw new Error('UI tests must not contact real cloud services'); };
       }
+      const moderationFailure = () => {
+        const failures = {
+          reject: ['REJECTED', '内容含违规信息'],
+          review: ['REVIEW', '内容含违规信息'],
+          unavailable: ['UNAVAILABLE', '内容检测服务暂不可用，请稍后重试'],
+          timeout: ['TIMEOUT', '内容检测超时，请重新检测'],
+        };
+        const failure = failures[state.mode] || ['UNVERIFIED', '内容检测未完成，请稍后重试'];
+        return Object.assign(new Error(failure[1]), { code: failure[0] });
+      };
       safety.checkImages = async (images, options = {}) => {
         state.calls.push({ type: 'images', count: images.length, mode: state.mode });
         if (options.signal && options.signal.aborted) throw Object.assign(new Error('已取消内容检测'), { code: 'CANCELLED' });
-        if (state.mode !== 'pass') throw Object.assign(new Error(state.mode === 'reject'
-          ? '内容含违规信息，请更换图片或修改文字' : '内容检测未完成，请稍后重试'), { code: state.mode === 'reject' ? 'REJECTED' : 'UNVERIFIED' });
+        if (state.mode !== 'pass') throw moderationFailure();
         for (const image of images) state.approved.add(key(image));
         if (options.onProgress) options.onProgress({ completed: images.length, total: images.length, label: '检测完成' });
       };
       safety.checkText = async (text) => {
         state.calls.push({ type: 'text', mode: state.mode });
-        if (state.mode !== 'pass') throw Object.assign(new Error('内容含违规信息，请修改文字'), { code: 'REJECTED' });
+        if (state.mode !== 'pass') throw moderationFailure();
       };
       safety.assertApproved = (images) => {
         if (!images.every((image) => state.approved.has(key(image)))) {

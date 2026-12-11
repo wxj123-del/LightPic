@@ -5,5 +5,7 @@
       "security.msgSecCheck"
     ]
   },
-  "triggers": []
+  "triggers": [
+    { "name": "contentSafetyCleanup", "type": "timer", "config": "0 */5 * * * * *" }
+  ]
 }

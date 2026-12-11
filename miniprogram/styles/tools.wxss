@@ -1,0 +1,19 @@
+@import "../pages/editor/index.wxss";
+.utility-page { width:100%;max-width:760px;margin:0 auto;padding:0 20px calc(28px + env(safe-area-inset-bottom)); }
+.utility-intro { padding:24px 0 12px;font-size:24px;font-weight:600; }
+.utility-section { padding:12px 0 24px;border-bottom:1px solid var(--border); }
+button.utility-choose { display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:180px;width:100%;border:1px dashed var(--border-strong);background:var(--surface-soft);border-radius:8px;font-size:15px; }
+.utility-choose image { width:30px;height:30px; }
+button.utility-main { width:100%;min-height:48px;display:flex;align-items:center;justify-content:center;gap:8px;margin:16px 0;font-size:14px; }
+.utility-main image { width:18px;height:18px;flex-shrink:0; }
+.utility-actions { display:flex;gap:12px;flex-wrap:wrap;padding:12px 0; }
+.utility-actions button { flex:1;min-width:120px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 12px;border:1px solid var(--border);font-size:13px; }
+.utility-actions image { width:18px;height:18px;flex-shrink:0; }
+.utility-meta { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--text-secondary);padding:12px 0; }
+.utility-status { display:flex;align-items:center;gap:12px;padding:12px 0;font-size:12px; }.utility-status text{flex:1;min-width:0;overflow-wrap:anywhere;}.utility-status button{min-width:44px;min-height:44px;}
+.utility-placeholder { min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--text-secondary);font-size:13px;background:var(--surface-soft);border-radius:8px; }
+.utility-placeholder image { width:36px;height:36px; }
+.info-row { display:flex;justify-content:space-between;gap:16px;min-height:46px;align-items:center;border-bottom:1px solid var(--border);font-size:13px; }.info-row text:last-child{color:var(--text-secondary);text-align:right;overflow-wrap:anywhere;min-width:0;}
+.hidden-canvas { position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none; }
+.field-textarea { width:100%;height:120px;box-sizing:border-box;border:1px solid var(--border);border-radius:6px;padding:12px;font-size:14px;line-height:1.6;background:var(--surface); }
+@media(max-width:350px){.utility-page{padding-left:16px;padding-right:16px;}.utility-actions{gap:8px;}}

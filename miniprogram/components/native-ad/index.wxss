@@ -1,0 +1,3 @@
+:host { display: block; width: 100%; }
+.ad-frame { width: 100%; }
+.ad-frame-loaded { margin: 24px 0 12px; }

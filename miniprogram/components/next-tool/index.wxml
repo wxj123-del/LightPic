@@ -1,0 +1,3 @@
+<button class="next-tool" bindtap="open" disabled="{{disabled || !path}}">
+  <image src="/images/ui/sliders-horizontal.svg" /><text>继续处理</text>
+</button>

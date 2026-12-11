@@ -37,3 +37,8 @@ test('mini-program cards use the bundled logo and never an automatic screenshot 
     assert.equal(card.path, `/pages/${name}/index`);
   }
 });
+test('new utility cards use fixed logo images and never carry local file paths',()=>{
+  for(const[name,target]of[['qrcode','/pages/qrcode/index'],['inspect','/pages/inspect/index'],['motion','/pages/motion/index'],['../packages/documents/pages/pdf','/packages/documents/pages/pdf/index']]){
+    const{page}=load(name),card=page.onShareAppMessage();assert.equal(card.imageUrl,'/images/logo.png');assert.equal(card.path,target);assert.ok(!card.path.includes('wxfile'));
+  }
+});

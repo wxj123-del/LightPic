@@ -6,7 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
-const { createService, readConfig, resultStatus, inspectMedia, TASKS, CALLBACKS, TTL, MAX_BYTES } = require('../cloudfunctions/imgSecCheck/service');
+const { createService, createCloudStore, readConfig, resultStatus, inspectMedia, TASKS, CALLBACKS, QUOTAS, DAILY_IMAGE_LIMIT, DAILY_TEXT_LIMIT, GLOBAL_CALL_LIMIT, RATE_INTERVAL, RATE_LEASE_TTL, TTL, MAX_BYTES } = require('../cloudfunctions/imgSecCheck/service');
+const memoryCloudDb = require('./helpers/memory-cloud-db');
 const { handleHttp, signature, decryptMessage } = require('../cloudfunctions/imgSecCheck/wechat-callback');
 
 const environment = 'test-environment';
@@ -17,22 +18,14 @@ const context = { OPENID: 'owner-one', APPID: appid, ENV: environment, SOURCE: '
 const epoch = 1800000000000;
 
 function memoryStore() {
-  const data = { [TASKS]: new Map(), [CALLBACKS]: new Map() };
-  const copy = (value) => value ? structuredClone(value) : null;
-  return {
-    data,
-    async get(name, id) { return copy(data[name].get(id)); },
-    async mutate(name, id, change) { const next = change(copy(data[name].get(id))); if (next) data[name].set(id, copy(next)); return copy(next); },
-    async findTaskByTrace(traceId) { return copy(Array.from(data[TASKS].values()).find((task) => task.traceId === traceId)); },
-    async cleanupTasks(now) { return Array.from(data[TASKS].values()).filter((task) => task.expiresAt <= now || (['pass', 'reject', 'review', 'error'].includes(task.status) && !task.cleaned)).map(copy); },
-    async remove(name, id) { data[name].delete(id); },
-    async removeExpiredCallbacks(now) { for (const [id, receipt] of data[CALLBACKS]) if (receipt.expiresAt <= now) data[CALLBACKS].delete(id); },
-  };
+  const { db, data } = memoryCloudDb([TASKS, CALLBACKS, QUOTAS]);
+  data[QUOTAS].set('global', { _id: 'global', calls: 0, nextAt: 0, leaseId: '', leaseExpiresAt: 0 });
+  return Object.assign(createCloudStore(db), { data, db });
 }
 
 function fixture(options = {}) {
-  const store = memoryStore();
-  let sequence = 0;
+  const store = options.store || memoryStore();
+  let sequence = options.sequence || 0;
   let time = epoch;
   const calls = { media: [], text: [], deleted: [], urls: [], inspected: [] };
   const cloud = {
@@ -48,7 +41,10 @@ function fixture(options = {}) {
   };
   const service = createService({ cloud, store, config: options.config || config, now: () => time,
     randomId: () => (++sequence).toString(16).padStart(32, '0'), inspect: async (url) => { calls.inspected.push(url); return 1000; } });
-  const call = (event, identity = context) => service.client(event, identity);
+  const call = async (event, identity = context) => {
+    await store.recordInvocation();
+    return service.client(event, identity);
+  };
   const prepare = async () => {
     const prepared = await call({ action: 'prepare' });
     return { ...prepared, fileID: `cloud://${environment}.bucket-id/${prepared.cloudPath}` };
@@ -87,6 +83,180 @@ test('server safety requires a configured service and trusted user app/environme
   }
   assert.equal(f.store.data[TASKS].size, 0);
   assert.equal(f.calls.media.length, 0);
+});
+
+test('server safety enforces daily per-user image and text limits before calling WeChat', async () => {
+  const f = fixture();
+  for (let index = 0; index < DAILY_IMAGE_LIMIT; index += 1) assert.equal((await f.call({ action: 'prepare' })).status, 'ready');
+  const imageLimit = await f.call({ action: 'prepare' });
+  assert.deepEqual(imageLimit, { status: 'error', code: 'USER_IMAGE_QUOTA', message: '今日图片检测次数已用完，请明天再试' });
+  assert.equal(f.store.data[TASKS].size, DAILY_IMAGE_LIMIT);
+
+  const text = fixture();
+  for (let index = 0; index < DAILY_TEXT_LIMIT; index += 1) {
+    text.setTime(epoch + index * RATE_INTERVAL);
+    assert.equal((await text.call({ action: 'text', text: 'LightPic' })).status, 'pass');
+  }
+  const textLimit = await text.call({ action: 'text', text: 'LightPic' });
+  assert.deepEqual(textLimit, { status: 'error', code: 'USER_TEXT_QUOTA', message: '今日文字检测次数已用完，请明天再试' });
+  assert.equal(text.calls.text.length, DAILY_TEXT_LIMIT);
+});
+
+test('server safety stops new moderation when the global safety budget is exhausted', async () => {
+  const f = fixture();
+  f.store.data[QUOTAS].get('global').calls = GLOBAL_CALL_LIMIT;
+  assert.deepEqual(await f.call({ action: 'prepare' }), { status: 'error', code: 'GLOBAL_QUOTA', message: '免费版检测额度已用完，请稍后再试' });
+  assert.deepEqual(await f.call({ action: 'text', text: 'LightPic' }), { status: 'error', code: 'GLOBAL_QUOTA', message: '免费版检测额度已用完，请稍后再试' });
+  assert.equal((await f.call({ action: 'prepare' }, { ...context, OPENID: 'owner-two' })).code, 'GLOBAL_QUOTA');
+  assert.equal(f.calls.media.length, 0);
+  assert.equal(f.calls.text.length, 0);
+});
+
+test('global quota exhaustion does not strand an existing task', async () => {
+  const f = fixture(); const task = await f.prepare();
+  f.store.data[QUOTAS].get('global').calls = GLOBAL_CALL_LIMIT;
+  assert.equal((await f.call({ action: 'status', taskId: task.taskId })).status, 'ready');
+  assert.equal((await f.call({ action: 'abandon', taskId: task.taskId, fileID: task.fileID })).code, 'CANCELLED');
+});
+
+test('production quota transactions cap concurrent preparations across service instances and count denials', async () => {
+  const first = fixture();
+  const second = fixture({ store: Object.assign(createCloudStore(first.store.db), { data: first.store.data }), sequence: 100 });
+  const results = await Promise.all(Array.from({ length: 30 }, (_, index) => (index % 2 ? first : second).call({ action: 'prepare' })));
+  assert.equal(results.filter((result) => result.status === 'ready').length, DAILY_IMAGE_LIMIT);
+  assert.equal(results.filter((result) => result.code === 'USER_IMAGE_QUOTA').length, 10);
+  assert.equal(first.store.data[QUOTAS].get('global').calls, 30);
+  assert.equal((await first.call({ action: 'invalid' })).code, 'INVALID_INPUT');
+  assert.equal(first.store.data[QUOTAS].get('global').calls, 31);
+});
+
+test('daily limits use trusted identity and reset at Beijing midnight without refunding cancellation', async () => {
+  const f = fixture();
+  const beforeMidnight = Date.parse('2026-09-13T15:59:59.000Z');
+  f.setTime(beforeMidnight);
+  for (let index = 0; index < DAILY_IMAGE_LIMIT; index += 1) {
+    const task = await f.prepare();
+    assert.equal((await f.call({ action: 'abandon', taskId: task.taskId })).code, 'CANCELLED');
+  }
+  assert.equal((await f.call({ action: 'prepare', OPENID: 'forged', day: 'tomorrow' })).code, 'USER_IMAGE_QUOTA');
+  assert.equal((await f.call({ action: 'prepare' }, { ...context, OPENID: 'owner-two' })).status, 'ready');
+  f.setTime(beforeMidnight + 999);
+  assert.equal((await f.call({ action: 'prepare' })).code, 'USER_IMAGE_QUOTA');
+  f.setTime(beforeMidnight + 1000);
+  assert.equal((await f.call({ action: 'prepare' })).status, 'ready');
+  assert.equal(f.store.data[QUOTAS].size, 4);
+});
+
+test('concurrent text requests share a single lease across instances and only the admitted request uses daily quota', async () => {
+  const first = fixture();
+  const second = fixture({ store: Object.assign(createCloudStore(first.store.db), { data: first.store.data }), sequence: 100 });
+  const results = await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 ? first : second).call({ action: 'text', text: 'hello' })));
+  assert.equal(results.filter((result) => result.status === 'pass').length, 1);
+  assert.equal(results.filter((result) => result.code === 'RATE_LIMITED').length, 11);
+  const user = Array.from(first.store.data[QUOTAS].values()).find((entry) => entry._id !== 'global');
+  assert.equal(user.texts, 1);
+  second.setTime(epoch + RATE_INTERVAL - 1);
+  assert.equal((await second.call({ action: 'text', text: 'hello' })).code, 'RATE_LIMITED');
+  second.setTime(epoch + RATE_INTERVAL);
+  assert.equal((await second.call({ action: 'text', text: 'hello' })).status, 'pass');
+});
+
+test('images and text share the rate limit; image retries reuse the upload and daily reservation', async () => {
+  const f = fixture(); const task = await f.prepare();
+  await f.call({ action: 'text', text: 'hello' });
+  const event = { action: 'submit', taskId: task.taskId, fileID: task.fileID };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await f.call(event);
+    assert.equal(result.code, 'RATE_LIMITED');
+    assert.equal(result.retryAfterMs, RATE_INTERVAL);
+  }
+  assert.equal(f.calls.inspected.length, 0, 'rate denials do not download the sample');
+  assert.equal((await f.call({ action: 'status', taskId: task.taskId })).status, 'ready');
+  f.setTime(epoch + RATE_INTERVAL);
+  assert.equal((await f.call(event)).status, 'pending');
+  assert.equal(f.calls.media.length, 1);
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).code, 'RATE_LIMITED');
+  const user = Array.from(f.store.data[QUOTAS].values()).find((entry) => entry._id !== 'global');
+  assert.equal(user.images, 1);
+  assert.equal(user.texts, 1);
+});
+
+test('slow image calls hold the shared lease and start a cooldown on completion', async () => {
+  const f = fixture(); const task = await f.prepare();
+  let finish;
+  f.cloud.openapi.security.mediaCheckAsync = () => new Promise((resolve) => { finish = resolve; });
+  const running = f.call({ action: 'submit', taskId: task.taskId, fileID: task.fileID });
+  while (!finish) await new Promise(setImmediate);
+  f.setTime(epoch + 10000);
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).code, 'RATE_LIMITED');
+  finish({ errCode: 0, traceId: 'slow-image' });
+  await running;
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).code, 'RATE_LIMITED');
+  f.setTime(epoch + 10000 + RATE_INTERVAL);
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).status, 'pass');
+});
+
+test('expired leases recover after a crash and a stale release cannot unlock a newer lease', async () => {
+  const store = memoryStore();
+  const lease = { owner: context.OPENID, action: 'submit', timestamp: epoch, leaseId: 'a'.repeat(32) };
+  assert.equal((await store.reserveQuota(lease)).allowed, true);
+  assert.equal((await store.reserveQuota({ ...lease, timestamp: epoch + RATE_LEASE_TTL })).code, 'RATE_LIMITED');
+  const nextTime = epoch + RATE_LEASE_TTL + RATE_INTERVAL;
+  assert.equal((await store.reserveQuota({ ...lease, timestamp: nextTime, leaseId: 'b'.repeat(32) })).allowed, true);
+  await store.releaseRate(lease.leaseId, nextTime);
+  assert.equal(store.data[QUOTAS].get('global').leaseId, 'b'.repeat(32));
+});
+
+test('failed text calls still consume daily quota and release the lease into cooldown', async () => {
+  const f = fixture();
+  f.cloud.openapi.security.msgSecCheck = async () => { throw new Error('upstream unavailable'); };
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).code, 'SERVICE_ERROR');
+  assert.equal((await f.call({ action: 'text', text: 'hello' })).code, 'RATE_LIMITED');
+  assert.equal(Array.from(f.store.data[QUOTAS].values()).find((entry) => entry._id !== 'global').texts, 1);
+});
+
+test('the global cutoff preserves submission, callbacks, cleanup and counting beyond the threshold', async () => {
+  const f = fixture(); const task = await f.prepare();
+  f.store.data[QUOTAS].get('global').calls = GLOBAL_CALL_LIMIT - 1;
+  assert.equal((await f.call({ action: 'prepare' })).code, 'GLOBAL_QUOTA');
+  assert.equal((await f.call({ action: 'submit', taskId: task.taskId, fileID: task.fileID })).status, 'pending');
+  await f.service.receiveCallback(callback('trace-1'));
+  assert.equal((await f.call({ action: 'status', taskId: task.taskId })).status, 'pass');
+  f.setTime(epoch + TTL + 1);
+  await f.service.cleanup({ SOURCE: 'wx_trigger', ENV: environment });
+  assert.equal(f.store.data[TASKS].size, 0);
+  assert.equal(f.store.data[CALLBACKS].size, 0);
+  assert.equal(f.store.data[QUOTAS].get('global').calls, GLOBAL_CALL_LIMIT + 2);
+});
+
+test('quota cleanup removes old daily records while preserving current users and the lifetime counter', async () => {
+  const f = fixture();
+  await f.prepare();
+  const old = Array.from(f.store.data[QUOTAS].values()).find((entry) => entry._id !== 'global');
+  f.setTime(old.expiresAt);
+  await f.prepare();
+  await f.service.cleanup({ SOURCE: 'wx_trigger', ENV: environment });
+  assert.equal(f.store.data[QUOTAS].has(old._id), false);
+  assert.equal(f.store.data[QUOTAS].size, 2);
+  assert.equal(f.store.data[QUOTAS].get('global').calls, 2);
+});
+
+test('missing counters initialize once while corrupt counters fail closed without resetting the budget', async () => {
+  const f = fixture();
+  for (const patch of [{ calls: -1 }, { calls: '0' }, { calls: NaN }, { nextAt: -1 }, { leaseExpiresAt: null }, { expiresAt: epoch }]) {
+    const previous = f.store.data[QUOTAS].get('global');
+    f.store.data[QUOTAS].set('global', { ...previous, ...patch });
+    assert.equal((await f.service.client({ action: 'prepare' }, context)).code, 'SERVICE_ERROR');
+    f.store.data[QUOTAS].set('global', previous);
+  }
+  await f.prepare();
+  const user = Array.from(f.store.data[QUOTAS].values()).find((entry) => entry._id !== 'global');
+  user.images = '0';
+  assert.equal((await f.call({ action: 'prepare' })).code, 'SERVICE_ERROR');
+  const missing = fixture();
+  missing.store.data[QUOTAS].delete('global');
+  assert.equal((await missing.service.client({ action: 'prepare' }, context)).status, 'ready');
+  assert.equal(missing.store.data[QUOTAS].get('global').calls, 0);
 });
 
 test('server safety isolates tasks and restricts submitted files to the owner task in the current cloud environment', async () => {
@@ -134,7 +304,9 @@ test('server safety never promotes risky/review/error decisions and ignores dupl
     assert.equal((await f.call({ action: 'status', taskId: task.taskId })).status, 'pending');
     await f.service.receiveCallback(callback('trace-1', suggest, errcode));
     await f.service.receiveCallback(callback('trace-1', 'pass'));
-    assert.equal((await f.call({ action: 'status', taskId: task.taskId })).status, expected);
+    const final = await f.call({ action: 'status', taskId: task.taskId });
+    assert.equal(final.status, expected);
+    if (['reject', 'review'].includes(expected)) assert.equal(final.message, '内容含违规信息');
   }
   assert.equal(resultStatus({ errCode: 0 }).status, 'error');
   assert.equal(resultStatus({ errCode: '0', result: { suggest: 'pass' } }).status, 'error');
@@ -192,8 +364,11 @@ test('server safety checks watermark text through msgSecCheck v2 and never accep
   assert.deepEqual(f.calls.text[0], { content: 'LightPic', version: 2, scene: 4, openid: context.OPENID });
   for (const text of ['', ' ', null, 'a'.repeat(101)]) assert.equal((await f.call({ action: 'text', text })).code, 'INVALID_INPUT');
   for (const suggest of ['risky', 'review', 'other']) {
+    f.setTime(epoch + (['risky', 'review', 'other'].indexOf(suggest) + 1) * RATE_INTERVAL);
     f.cloud.openapi.security.msgSecCheck = async () => ({ errCode: 0, result: { suggest } });
-    assert.notEqual((await f.call({ action: 'text', text: 'LightPic' })).status, 'pass');
+    const result = await f.call({ action: 'text', text: 'LightPic' });
+    assert.notEqual(result.status, 'pass');
+    if (suggest !== 'other') assert.equal(result.message, '内容含违规信息');
   }
 });
 
@@ -231,7 +406,7 @@ test('cloud entry keeps client-spoofed HTTP and timer fields out of privileged d
   const calls = [];
   const sandbox = { exports: {}, process: { env: {} }, require(name) {
     if (name === 'wx-server-sdk') return { init() {}, getWXContext: () => trusted, database: () => ({}) };
-    if (name === './service') return { readConfig: () => ({}), createCloudStore: () => ({}), createService: () => ({ client: () => calls.push('client'), cleanup: () => calls.push('cleanup'), receiveCallback() {} }) };
+    if (name === './service') return { readConfig: () => ({}), createCloudStore: () => ({ async recordInvocation() {} }), createService: () => ({ client: () => calls.push('client'), cleanup: () => calls.push('cleanup'), receiveCallback() {} }) };
     if (name === './wechat-callback') return { handleHttp: () => calls.push('http') };
     throw new Error(name);
   } };
@@ -243,6 +418,38 @@ test('cloud entry keeps client-spoofed HTTP and timer fields out of privileged d
   trusted = { SOURCE: 'wx_trigger', ENV: environment };
   await sandbox.exports.main({ Type: 'Timer', TriggerName: 'contentSafetyCleanup' });
   assert.deepEqual(calls, ['client', 'cleanup']);
+});
+
+test('cloud entry counts every route even after the cutoff and preserves privileged cleanup if counting fails', async () => {
+  const store = memoryStore();
+  let trusted = context;
+  const routed = [];
+  const sandbox = { exports: {}, process: { env: {} }, require(name) {
+    if (name === 'wx-server-sdk') return { init() {}, getWXContext: () => trusted, database: () => store.db };
+    if (name === './service') return { readConfig: () => config, createCloudStore: () => store,
+      createService: () => ({ client: () => routed.push('client'), cleanup: () => routed.push('cleanup'), receiveCallback() {} }) };
+    if (name === './wechat-callback') return { handleHttp: () => routed.push('http') };
+    throw new Error(name);
+  } };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../cloudfunctions/imgSecCheck/index'), 'utf8'), sandbox);
+  store.data[QUOTAS].get('global').calls = GLOBAL_CALL_LIMIT;
+  await sandbox.exports.main({ action: 'invalid' });
+  trusted = { SOURCE: 'wx_trigger', ENV: environment };
+  await sandbox.exports.main({ Type: 'Timer', TriggerName: 'contentSafetyCleanup' });
+  trusted = {};
+  await sandbox.exports.main({ httpMethod: 'GET' });
+  await sandbox.exports.main({ httpMethod: 'POST' });
+  assert.equal((await sandbox.exports.main({ action: 'invalid' })).code, 'UNAUTHORIZED');
+  assert.equal(store.data[QUOTAS].get('global').calls, GLOBAL_CALL_LIMIT + 5);
+  assert.deepEqual(routed, ['client', 'cleanup', 'http', 'http']);
+  store.recordInvocation = async () => { throw new Error('counter unavailable'); };
+  trusted = context;
+  assert.equal((await sandbox.exports.main({ action: 'prepare' })).code, 'SERVICE_ERROR');
+  trusted = { SOURCE: 'wx_trigger', ENV: environment };
+  await sandbox.exports.main({ Type: 'Timer', TriggerName: 'contentSafetyCleanup' });
+  trusted = {};
+  await sandbox.exports.main({ httpMethod: 'POST' });
+  assert.deepEqual(routed.slice(-2), ['cleanup', 'http']);
 });
 
 test('server safety streams only bounded JPEG samples and rejects redirects, oversize bodies and read failures', async () => {

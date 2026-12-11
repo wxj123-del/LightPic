@@ -4,7 +4,10 @@ const { availability, PortraitInference } = require('../../utils/portrait-infere
 const check = require('../../utils/image-safety');
 const media = require('../../utils/media-access');
 const history = require('../../utils/history');
+const print = require('../../utils/id-print');
+const { readToolPath } = require('../../utils/tool-directory');
 const failure = (message, code) => Object.assign(new Error(message), { code });
+const BACKGROUNDS = [{ id: '', name: '透明' }, { id: '#ffffff', name: '白色' }, { id: '#438edb', name: '蓝色' }, { id: '#d9363e', name: '红色' }];
 
 Page({
   data: {
@@ -12,13 +15,21 @@ Page({
     choosing: false, busy: false, saving: false, sharing: false, error: '', progress: '',
     supported: false, supportReason: '', width: 0, height: 0, zoom: 100,
     tool: 'move', brush: 20, comparing: false, canUndo: false, canRedo: false,
-    backgrounds: [{ id: '', name: '透明' }, { id: '#ffffff', name: '白色' }, { id: '#438edb', name: '蓝色' }, { id: '#d9363e', name: '红色' }],
-    background: '', result: null, localMode: false,
+    backgrounds: BACKGROUNDS,
+    background: '', result: null,
+    printMode: false, printSpecs: print.specs, specIndex: 0, cropZoom: 100, cropX: 50, cropY: 50,
   },
   onLoad(query = {}) {
+    if (query.mode === 'idprint') {
+      this.setPrintMode(true);
+    }
     this._ready = new Promise((resolve, reject) => { this._resolveReady = resolve; this._rejectReady = reject; }); this._ready.catch(() => {});
     const support = availability(); this.setData({ supported: support.supported, supportReason: support.reason });
     if (query.demo === '1') this.loadPath('/images/portrait-demo.jpg');
+    else {
+      const path = readToolPath(query);
+      if (path) this.loadPath(path);
+    }
   },
   onReady() {
     const info = wx.getWindowInfo(); this._ratio = Math.min(info.pixelRatio || 2, 3);
@@ -44,13 +55,32 @@ Page({
     this._gesture = null; this._editor = null; this._raster = null;
   },
   locked() { return this._gone || this.data.busy || this.data.choosing || this.data.saving || this.data.sharing; },
+  switchPrintMode(event) {
+    if (this.locked()) return;
+    const printMode = event.currentTarget.dataset.mode === 'print';
+    if (this.data.printMode !== printMode) this.setPrintMode(printMode);
+  },
+  setPrintMode(printMode) {
+    this.finishStroke();
+    this.invalidate();
+    this.setData({
+      printMode,
+      backgrounds: printMode ? BACKGROUNDS.filter(item => item.id) : BACKGROUNDS,
+      comparing: false, tool: 'move',
+    });
+    wx.setNavigationBarTitle({ title: printMode ? '证件照排版' : '人像抠图' });
+    this.updateComposite(); this.draw();
+  },
   active(signal) { if (this._gone || signal.aborted) throw failure('操作已取消', 'CANCELLED'); },
   showError(error) {
     if (!this._gone) this.setData({ error: error && error.message || '操作失败，请重试' }, () => {
       if (!this._gone) wx.pageScrollTo({ selector: '.error-message', duration: 120 });
     });
   },
-  cleanup(result) { if (result && result.path) wx.getFileSystemManager().unlink({ filePath: result.path, fail() {} }); },
+  cleanup(result) {
+    if (result && result.path) wx.getFileSystemManager().unlink({ filePath: result.path, fail() {} });
+    if (result && result.sheet) this.cleanup(result.sheet);
+  },
   invalidate() { this.cleanup(this.data.result); this.setData({ result: null, error: '' }); },
   async chooseImage() {
     if (this.locked()) return;
@@ -67,13 +97,13 @@ Page({
     this.setData({ busy: true, error: '', progress: '正在读取图片' });
     try {
       const source = await engine.getImageInfo(path); this.active(signal);
-      const checkMode = await check.checkImages([source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+      await check.checkImages([source], { signal, onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
       } }); this.active(signal); await this._ready; this.active(signal);
       const raster = await engine.readPortraitRaster(this._work, source, signal); this.active(signal);
       this.invalidate(); this._raster = raster; this._editor = null; this._metrics = null;
-      this.setData({ source, hasMask: false, maskOrigin: '', width: raster.width, height: raster.height, localMode: checkMode === 'local-mode',
-        canUndo: false, canRedo: false, comparing: false, tool: 'move' });
+      this.setData({ source, hasMask: false, maskOrigin: '', width: raster.width, height: raster.height,
+        canUndo: false, canRedo: false, comparing: false, tool: 'move', cropZoom: 100, cropX: 50, cropY: 50 });
       this.updateComposite(); this.measureCanvas();
     } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
     finally { if (!this._gone) this.setData({ busy: false, progress: '' }); else this.cleanup(this.data.result); }
@@ -86,11 +116,10 @@ Page({
     this.setData({ busy: true, error: '', progress: '正在准备人像' });
     try {
       const support = availability(); if (!support.supported) throw failure(support.reason, 'INFERENCE_UNSUPPORTED');
-      const checkMode = await check.checkImages([this.data.source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+      await check.checkImages([this.data.source], { signal, onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
       } });
-      this.active(signal); check.assertReady([this.data.source], { allowLocalProcessing: true });
-      this.setData({ localMode: checkMode === 'local-mode' });
+      this.active(signal); check.assertReady([this.data.source]);
       if (this._editor) {
         const answer = await new Promise((resolve, reject) => wx.showModal({ title: '重新自动抠图？', content: '将替换当前手动修补的结果。', success: resolve, fail: reject }));
         this.active(signal); if (!answer.confirm) return;
@@ -129,7 +158,8 @@ Page({
     const raster = this._raster; this._composite.width = raster.width; this._composite.height = raster.height;
     const ctx = this._composite.getContext('2d'); const image = ctx.createImageData(raster.width, raster.height);
     const original = this.data.comparing || !this._editor;
-    image.data.set(original ? raster.data : masks.composite(raster, this._editor.mask, this.data.background));
+    const background = this.data.background || (this.data.printMode ? '#ffffff' : '');
+    image.data.set(original ? raster.data : masks.composite(raster, this._editor.mask, background));
     ctx.putImageData(image, 0, 0); this._compositeDirty = false;
   },
   setBackground(e) {
@@ -191,6 +221,14 @@ Page({
       ctx.fillStyle = '#e2e7e4';
       for (let y = 0; y < v.height; y += 12) for (let x = 0; x < v.width; x += 12) if ((x / 12 + y / 12) % 2) ctx.fillRect(x, y, 12, 12);
       ctx.drawImage(this._composite, view.x, view.y, this._raster.width * view.scale, this._raster.height * view.scale);
+      if (this.data.printMode && this.data.tool === 'move' && !this.data.comparing) {
+        const rect = this.printCrop(), x = view.x + rect.x * view.scale, y = view.y + rect.y * view.scale;
+        const w = rect.width * view.scale, h = rect.height * view.scale;
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.fillRect(0, 0, v.width, Math.max(0, y)); ctx.fillRect(0, y + h, v.width, v.height - y - h);
+        ctx.fillRect(0, y, Math.max(0, x), h); ctx.fillRect(x + w, y, v.width - x - w, h);
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
+      }
     });
   },
   point(touch, e) {
@@ -236,6 +274,52 @@ Page({
   finishStroke() { this._gesture = null; if (this._editor && this._editor.commit()) this.edited(); },
   touchEnd() { this.finishStroke(); },
   cancel() { if (this._signal) this._signal.aborted = true; if (this._inference) this._inference.destroy(); },
+  printCrop() {
+    const d = this.data;
+    return print.crop(this._raster, print.specs[d.specIndex], d.cropZoom, d.cropX, d.cropY);
+  },
+  changePrint(e) {
+    if (this.locked()) return;
+    const { key, index } = e.currentTarget.dataset;
+    if (key === 'specIndex' && !print.specs[index]) return;
+    if (!['specIndex', 'cropX', 'cropY', 'cropZoom'].includes(key)) return;
+    const value = key === 'specIndex' ? Number(index) : Number(e.detail.value);
+    if (!Number.isFinite(value)) return;
+    this.invalidate();
+    this.setData({ [key]: key === 'cropZoom' ? Math.max(100, Math.min(250, value)) : Math.max(0, Math.min(100, value)), tool:'move', comparing:false });
+    this.updateComposite(); this.draw();
+  },
+  async exportPrint() {
+    if (this.locked() || !this._raster) return;
+    this.finishStroke();
+    const signal = this._signal = { aborted: false }, outputs = [];
+    const spec = print.specs[this.data.specIndex], rect = this.printCrop(), sources = [this.data.source];
+    this.setData({ busy: true, error: '', comparing: false, progress: '正在生成电子照和六寸打印版' });
+    let accepted = false;
+    try {
+      if (this._editor && !this._editor.mask.some(v => v > 0)) throw new Error('人像已全部擦除，请恢复后再导出');
+      await check.checkImages(sources, { signal }); this.active(signal);
+      this.updateComposite(); this.flushComposite(); this.draw();
+      for (const isSheet of [false, true]) {
+        const output = await engine.renderCanvasImage(this._work, isSheet ? print.sheet : spec,
+          ctx => print.draw(ctx, this._composite, rect, spec, isSheet), signal);
+        try {
+          const file = print.printableFile(output);
+          file.label = spec.name + (isSheet ? '六寸打印版' : '电子照'); outputs.push(file);
+        } finally { this.cleanup(output); }
+        this.active(signal);
+      }
+      await check.checkImages(outputs, { signal, sources }); this.active(signal); check.assertReady(outputs);
+      this.invalidate(); this.setData({ result: { ...outputs[0], sheet: outputs[1] } }); accepted = true;
+      try { await history.addHistory(outputs, 'idprint'); }
+      catch (_) { this.showError(new Error('历史保存失败，当前成品仍可保存或分享')); }
+      if (!this._gone) wx.pageScrollTo({ selector: '#portraitResult', duration: 150 });
+    } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
+    finally {
+      if (!accepted) outputs.forEach(item => this.cleanup(item));
+      if (!this._gone) this.setData({ busy: false, progress: '' }); else this.cleanup(this.data.result);
+    }
+  },
   async exportResult() {
     if (this.locked() || !this._editor) return;
     this.finishStroke(); const signal = this._signal = { aborted: false }; const raster = this._raster; let output; let accepted = false;
@@ -247,11 +331,10 @@ Page({
         const image = ctx.createImageData(raster.width, raster.height); image.data.set(pixels); ctx.putImageData(image, 0, 0);
       }, signal);
       this.active(signal); output.label = this.data.background ? '人像换底' : '透明人像';
-      const checkMode = await check.checkImages([output], { signal, allowLocalProcessing: true, sources: [this.data.source], onProgress: ({ label }) => {
+      await check.checkImages([output], { signal, sources: [this.data.source], onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
-      } }); this.active(signal); check.assertReady([output], { allowLocalProcessing: true });
-      const localMode = checkMode === 'local-mode';
-      this.invalidate(); accepted = true; this.setData({ result: output, localMode });
+      } }); this.active(signal); check.assertReady([output]);
+      this.invalidate(); accepted = true; this.setData({ result: output });
       try { check.assertReady([output]); await history.addHistory([output], 'portrait'); }
       catch (_) { this.showError(new Error('历史保存失败，图片仍可保存或分享')); }
       if (!this._gone) wx.pageScrollTo({ selector: '#portraitResult', duration: 150 });
@@ -261,24 +344,29 @@ Page({
       if (!this._gone) this.setData({ busy: false, progress: '' }); else this.cleanup(this.data.result);
     }
   },
-  previewResult() { if (!this.locked() && this.data.result) wx.previewImage({ urls: [this.data.result.path], showmenu: false }); },
-  async saveResult() {
-    if (this.locked() || !this.data.result) return;
+  selectedResult(e) {
+    return e && e.currentTarget && e.currentTarget.dataset.kind === 'sheet' ? this.data.result && this.data.result.sheet : this.data.result;
+  },
+  previewResult(e) { const result = this.selectedResult(e); if (!this.locked() && result) wx.previewImage({ urls: [result.path], showmenu: false }); },
+  async saveResult(e) {
+    const result = this.selectedResult(e); if (this.locked() || !result) return;
     this.setData({ saving: true, error: '' });
     try {
-      await media.saveImages([this.data.result], { isActive: () => !this._gone, assertReady: check.assertReady,
-        onLocalMode: () => this.setData({ localMode: true }) });
+      await media.saveImages([result], { isActive: () => !this._gone, assertReady: check.assertReady });
       if (!this._gone) wx.showToast({ title: '已保存到相册', icon: 'success' });
     } catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
     finally { if (!this._gone) this.setData({ saving: false }); else this.cleanup(this.data.result); }
   },
-  async shareResult() {
-    if (this.locked() || !this.data.result) return;
+  async shareResult(e) {
+    const result = this.selectedResult(e); if (this.locked() || !result) return;
     this.setData({ sharing: true, error: '' });
-    try { await media.shareImage(this.data.result, { isActive: () => !this._gone, assertReady: check.assertReady,
-      onLocalMode: () => this.setData({ localMode: true }) }); }
+    try { await media.shareImage(result, { isActive: () => !this._gone, assertReady: check.assertReady }); }
     catch (error) { if (error.code !== 'CANCELLED') this.showError(error); }
     finally { if (!this._gone) this.setData({ sharing: false }); else this.cleanup(this.data.result); }
   },
-  onShareAppMessage() { return { title: 'LightPic Tool · 人像抠图', path: '/pages/portrait/index', imageUrl: '/images/logo.png' }; },
+  onShareAppMessage() {
+    const printing = this.data.printMode;
+    return { title: 'LightPic Tool · ' + (printing ? '证件照排版' : '人像抠图'),
+      path: '/pages/portrait/index' + (printing ? '?mode=idprint' : ''), imageUrl: '/images/logo.png' };
+  },
 });

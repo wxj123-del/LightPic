@@ -1,6 +1,6 @@
 <template name="settings">
   <view class="settings">
-    <view class="field-heading"><text>网格尺寸</text><label class="switch-label"><text>保持比例</text><switch color="#137d68" checked="{{config.keepRatio}}" data-key="keepRatio" bindchange="changeConfig" disabled="{{locked}}" /></label></view>
+    <view class="field-heading"><text>网格尺寸</text><label class="switch-label"><text>保持比例</text><switch color="#252528" checked="{{config.keepRatio}}" data-key="keepRatio" bindchange="changeConfig" disabled="{{locked}}" /></label></view>
     <view class="dimensions">
       <label><text>列</text><input type="number" maxlength="3" value="{{config.width}}" data-key="width" bindinput="changeConfig" disabled="{{locked}}" aria-label="列数，1至160" /></label>
       <text class="times">×</text>
@@ -9,10 +9,10 @@
     <view class="size-presets"><button wx:for="{{[32,48,64,96]}}" wx:key="*this" data-size="{{item}}" bindtap="setSize" disabled="{{locked}}" class="{{config.width === item ? 'selected' : ''}}">{{item}} 列</button></view>
     <view class="setting-row"><text>拼豆色卡</text><picker range="{{palettes}}" range-key="name" value="{{paletteIndex}}" data-key="palette" bindchange="changeConfig" disabled="{{locked}}"><view class="picker-value">{{palettes[paletteIndex].name}}<image src="/images/ui/chevron-down.svg" /></view></picker></view>
     <view class="field-heading"><text>颜色上限</text><text class="value">{{config.maxColors}} 色</text></view>
-    <slider min="2" max="64" step="1" value="{{config.maxColors}}" data-key="maxColors" bindchange="changeConfig" activeColor="#137d68" block-size="22" disabled="{{locked}}" />
+    <slider min="2" max="64" step="1" value="{{config.maxColors}}" data-key="maxColors" bindchange="changeConfig" activeColor="#252528" block-size="22" disabled="{{locked}}" />
     <view class="field-heading"><text>合并相近色</text><text class="value">{{config.merge === 0 ? '关闭' : config.merge}}</text></view>
-    <slider min="0" max="80" step="5" value="{{config.merge}}" data-key="merge" bindchange="changeConfig" activeColor="#137d68" block-size="22" disabled="{{locked}}" />
-    <label class="setting-row"><text>去除边缘白底</text><switch color="#137d68" checked="{{config.removeWhite}}" data-key="removeWhite" bindchange="changeConfig" disabled="{{locked}}" /></label>
+    <slider min="0" max="80" step="5" value="{{config.merge}}" data-key="merge" bindchange="changeConfig" activeColor="#252528" block-size="22" disabled="{{locked}}" />
+    <label class="setting-row"><text>去除边缘白底</text><switch color="#252528" checked="{{config.removeWhite}}" data-key="removeWhite" bindchange="changeConfig" disabled="{{locked}}" /></label>
     <view class="palette-note">社区参考色卡，购豆请核对实物颜色。</view>
     <view wx:if="{{configDirty}}" class="pending-note">参数已更改，重新生成后生效</view>
     <button class="primary generate-button" bindtap="generate" disabled="{{locked || !source || !canvasReady}}"><image src="/images/ui/sparkles-white.svg" />{{hasPattern ? '重新生成图纸' : '生成拼豆图纸'}}</button>
@@ -20,7 +20,6 @@
 </template>
 
 <view class="beads-page">
-  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view wx:if="{{hasDraft && !hasPattern}}" class="draft-banner"><text>有一份本地草稿</text><button bindtap="restoreDraft" disabled="{{working || importing || choosing}}">恢复图纸<image src="/images/ui/arrow-right.svg" /></button></view>
 
   <view wx:if="{{!source && !hasPattern}}" class="import-section">
@@ -42,7 +41,7 @@
     <canvas type="2d" id="beadCanvas" class="bead-canvas" style="height:{{canvasHeight}}px" disable-scroll="true" catchtouchstart="touchStart" catchtouchmove="touchMove" catchtouchend="touchEnd" catchtouchcancel="touchEnd" />
     <view class="view-toolbar">
       <view class="zoom-controls"><button class="icon-button" bindtap="zoomView" data-factor="0.75" aria-label="缩小"><image src="/images/ui/minus.svg" /></button><text>{{zoom}}%</text><button class="icon-button" bindtap="zoomView" data-factor="1.333333" aria-label="放大"><image src="/images/ui/plus.svg" /></button><button class="icon-button" bindtap="fitView" aria-label="适应画布"><image src="/images/ui/maximize.svg" /></button></view>
-      <label class="switch-label"><text>色号</text><switch color="#137d68" checked="{{codes}}" bindchange="toggleCodes" /></label>
+      <label class="switch-label"><text>色号</text><switch color="#252528" checked="{{codes}}" bindchange="toggleCodes" /></label>
     </view>
     <view class="edit-toolbar">
       <button wx:for="{{tools}}" wx:key="id" class="edit-tool {{tool === item.id ? 'active' : ''}}" data-tool="{{item.id}}" bindtap="setTool" disabled="{{working || importing || saving || sharing}}" aria-label="{{item.name}}"><image src="/images/ui/{{item.icon}}.svg" /><text>{{item.name}}</text></button>
@@ -63,7 +62,7 @@
     <template wx:else is="settings" data="{{config, palettes, paletteIndex, source, canvasReady, configDirty, hasPattern, locked: working || importing || choosing || saving || sharing}}" />
 
     <view class="export-section">
-      <label class="setting-row"><text>附加分块图纸（40 × 40）</text><switch color="#137d68" checked="{{tiled}}" bindchange="toggleTiles" disabled="{{working || importing || saving || sharing}}" /></label>
+      <label class="setting-row"><text>附加分块图纸（40 × 40）</text><switch color="#252528" checked="{{tiled}}" bindchange="toggleTiles" disabled="{{working || importing || saving || sharing}}" /></label>
       <button class="primary export-button" bindtap="exportPattern" disabled="{{!total || !canvasReady || working || importing || choosing || saving || sharing}}"><image src="/images/ui/download-white.svg" />导出图纸与清单<text>{{exportCount}} 张</text></button>
     </view>
   </view>
@@ -71,12 +70,13 @@
   <template wx:if="{{!hasPattern}}" is="settings" data="{{config, palettes, paletteIndex, source, canvasReady, configDirty, hasPattern, locked: working || importing || choosing}}" />
 
   <view wx:if="{{results.length}}" id="beadResults" class="results-section">
-    <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
     <view class="results-heading"><text>导出结果 · {{results.length}} 张</text><button bindtap="saveResults" disabled="{{working || saving || sharing}}"><image src="/images/ui/download.svg" />全部保存</button></view>
     <view wx:for="{{results}}" wx:key="id" class="result-item">
       <button class="result-preview" data-index="{{index}}" bindtap="previewResult"><image src="{{item.path}}" mode="aspectFit" /><view><text class="result-label">{{item.label}}</text><text class="muted">{{item.width}} × {{item.height}} · PNG</text></view></button>
+      <next-tool path="{{item.path}}" disabled="{{working || importing || saving || sharing}}" />
       <view class="result-actions"><button bindtap="saveResults" data-index="{{index}}" disabled="{{working || saving || sharing}}"><image src="/images/ui/download.svg" />保存</button><button class="share-result" bindtap="shareResult" data-index="{{index}}" disabled="{{working || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view>
     </view>
   </view>
+  <native-ad wx:if="{{results.length}}" />
   <canvas type="2d" id="beadWorkCanvas" class="work-canvas" />
 </view>

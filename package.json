@@ -1,30 +1,41 @@
 {
   "name": "lightpic-wechat",
-  "version": "3.0.0",
+  "version": "3.0.5",
   "private": true,
   "description": "LightPic native WeChat image tools; legacy uni-app X sources are retained.",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "test:wechat": "node scripts/wechat-smoke.js",
+    "test:layout": "node scripts/wechat-layout-smoke.js",
+    "test:motion-ui": "node scripts/wechat-motion-smoke.js",
+    "prepare:motion": "node scripts/prepare-motion-vendor.js",
+    "prepare:utilities": "node scripts/prepare-utility-vendor.js",
+    "test:utilities-ui": "node scripts/wechat-utilities-smoke.js",
     "test:pixelate": "node scripts/wechat-pixelate-smoke.js",
     "test:workflow": "node scripts/wechat-workflow-smoke.js",
     "test:local-ui": "node scripts/wechat-release-smoke.js",
     "test:release": "node scripts/wechat-release-smoke.js",
     "test:safety-ui": "node scripts/wechat-safety-smoke.js",
-    "test:local-mode": "node scripts/wechat-local-mode-smoke.js",
     "test:server-deps": "node --test tests/server-dependencies.cjs",
     "test:album-ui": "node scripts/wechat-album-smoke.js",
+    "test:ads-save-ui": "node scripts/wechat-ads-save-smoke.js",
     "test:share-ui": "node scripts/wechat-share-smoke.js",
     "test:beads": "node scripts/wechat-beads-smoke.js",
     "test:portrait-model": "node scripts/verify-portrait-model.js",
     "test:portrait": "node scripts/wechat-portrait-smoke.js",
-    "check:cloud": "node scripts/wechat-cloud-check.js"
+    "check:cloud": "node scripts/wechat-cloud-check.js",
+    "check:server": "node scripts/check-self-hosted.js"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^0.1.80",
+    "gifenc": "1.0.3",
+    "jsqr": "1.4.0",
     "lucide-static": "^0.468.0",
     "miniprogram-automator": "^0.12.0",
+    "omggif": "1.0.10",
     "onnxruntime-node": "1.24.3",
+    "pdf-lib": "1.17.1",
+    "qrcode-generator": "1.4.4",
     "quantize": "1.0.2"
   }
 }

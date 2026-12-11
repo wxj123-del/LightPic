@@ -18,20 +18,20 @@
     <view wx:if="{{c.format === 'jpg' || (c.resizeMode === 'exact' && c.fit === 'contain')}}" class="field-line"><text>背景色</text><view class="swatches"><button wx:for="{{colors}}" wx:key="*this" aria-label="背景色 {{item}}" class="swatch {{c.background === item ? 'selected' : ''}}" style="background:{{item}}" data-scope="{{scope}}" data-key="background" data-value="{{item}}" bindtap="changeConfig" disabled="{{locked}}" /></view></view>
   </view>
   <view class="form-section">
-    <view class="field-line"><text class="field-title">文字水印</text><switch aria-label="文字水印" color="#137d68" checked="{{c.watermarkEnabled}}" data-scope="{{scope}}" data-key="watermarkEnabled" bindchange="changeConfig" disabled="{{locked}}" /></view>
+    <view class="field-line"><text class="field-title">文字水印</text><switch aria-label="文字水印" color="#252528" checked="{{c.watermarkEnabled}}" data-scope="{{scope}}" data-key="watermarkEnabled" bindchange="changeConfig" disabled="{{locked}}" /></view>
     <block wx:if="{{c.watermarkEnabled}}">
       <input class="text-input watermark-input" aria-label="水印文字" maxlength="60" value="{{c.watermarkText}}" data-scope="{{scope}}" data-key="watermarkText" bindinput="changeConfig" placeholder="水印文字" disabled="{{locked}}" />
       <view class="field-line"><text>位置</text><picker range="{{positionNames}}" value="{{c.watermarkPosition === 'center' ? 1 : c.watermarkPosition === 'tile' ? 2 : 0}}" data-scope="{{scope}}" data-key="watermarkPosition" data-picker="true" bindchange="changeConfig" disabled="{{locked}}"><view class="picker-value">{{c.watermarkPosition === 'center' ? '居中' : c.watermarkPosition === 'tile' ? '平铺' : '右下角'}}<image src="/images/ui/chevron-down.svg" /></view></picker></view>
       <view class="field-line"><text>字号</text><view class="number-field"><input aria-label="水印字号" type="number" value="{{c.fontSize}}" data-scope="{{scope}}" data-key="fontSize" bindinput="changeConfig" disabled="{{locked}}" /><text>px</text></view></view>
-      <view class="field-line"><text>不透明度</text><text class="value">{{c.opacity}}%</text></view><slider min="0" max="100" step="5" value="{{c.opacity}}" activeColor="#137d68" block-size="20" data-scope="{{scope}}" data-key="opacity" bindchange="changeConfig" disabled="{{locked}}" />
+      <view class="field-line"><text>不透明度</text><text class="value">{{c.opacity}}%</text></view><slider min="0" max="100" step="5" value="{{c.opacity}}" activeColor="#252528" block-size="20" data-scope="{{scope}}" data-key="opacity" bindchange="changeConfig" disabled="{{locked}}" />
       <view class="field-line"><text>文字颜色</text><view class="swatches"><button wx:for="{{colors}}" wx:key="*this" aria-label="文字颜色 {{item}}" class="swatch {{c.color === item ? 'selected' : ''}}" style="background:{{item}}" data-scope="{{scope}}" data-key="color" data-value="{{item}}" bindtap="changeConfig" disabled="{{locked}}" /></view></view>
-      <view class="field-line"><text>旋转角度</text><text class="value">{{c.angle}}°</text></view><slider min="-180" max="180" step="5" value="{{c.angle}}" activeColor="#137d68" block-size="20" data-scope="{{scope}}" data-key="angle" bindchange="changeConfig" disabled="{{locked}}" />
+      <view class="field-line"><text>旋转角度</text><text class="value">{{c.angle}}°</text></view><slider min="-180" max="180" step="5" value="{{c.angle}}" activeColor="#252528" block-size="20" data-scope="{{scope}}" data-key="angle" bindchange="changeConfig" disabled="{{locked}}" />
     </block>
   </view>
   <view class="form-section">
     <view class="field-line"><text class="field-title">导出格式</text><view class="segments compact"><button class="{{c.format === 'jpg' ? 'selected' : ''}}" data-scope="{{scope}}" data-key="format" data-value="jpg" bindtap="changeConfig" disabled="{{locked}}">JPG</button><button class="{{c.format === 'png' ? 'selected' : ''}}" data-scope="{{scope}}" data-key="format" data-value="png" bindtap="changeConfig" disabled="{{locked}}">PNG</button></view></view>
     <block wx:if="{{c.format === 'jpg'}}">
-      <view class="field-line"><text>最高质量</text><text class="value">{{c.quality}}%</text></view><slider min="10" max="100" step="5" value="{{c.quality}}" activeColor="#137d68" block-size="20" data-scope="{{scope}}" data-key="quality" bindchange="changeConfig" disabled="{{locked}}" />
+      <view class="field-line"><text>最高质量</text><text class="value">{{c.quality}}%</text></view><slider min="10" max="100" step="5" value="{{c.quality}}" activeColor="#252528" block-size="20" data-scope="{{scope}}" data-key="quality" bindchange="changeConfig" disabled="{{locked}}" />
       <view class="field-line"><text>体积上限</text><view class="number-field"><input aria-label="体积上限KB，0不限" type="number" value="{{c.targetKB}}" data-scope="{{scope}}" data-key="targetKB" bindinput="changeConfig" disabled="{{locked}}" /><text>KB</text></view></view>
       <view class="target-presets"><button data-scope="{{scope}}" data-key="targetKB" data-value="0" bindtap="changeConfig" disabled="{{locked}}" class="{{c.targetKB === 0 ? 'selected' : ''}}">不限</button><button data-scope="{{scope}}" data-key="targetKB" data-value="200" bindtap="changeConfig" disabled="{{locked}}" class="{{c.targetKB === 200 ? 'selected' : ''}}">200 KB</button><button data-scope="{{scope}}" data-key="targetKB" data-value="500" bindtap="changeConfig" disabled="{{locked}}" class="{{c.targetKB === 500 ? 'selected' : ''}}">500 KB</button><button data-scope="{{scope}}" data-key="targetKB" data-value="1024" bindtap="changeConfig" disabled="{{locked}}" class="{{c.targetKB === 1024 ? 'selected' : ''}}">1 MB</button></view>
     </block>
@@ -43,10 +43,9 @@
   <button class="icon-button" aria-label="处理历史" bindtap="openHistory" disabled="{{busy || importing || saving || sharing}}"><image src="/images/ui/clock.svg" /></button>
 </view>
 <view class="workflow-body">
-  <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
   <view class="section-heading"><text>原图<text class="count-label">{{images.length}} / 9</text></text><button class="text-button" bindtap="chooseImages" disabled="{{busy || importing || saving || images.length >= 9 || sharing}}"><image src="/images/ui/plus.svg" />{{images.length ? '添加图片' : '选择图片'}}</button></view>
   <view wx:if="{{importStatus}}" class="safety-status {{importStatus === 'failed' ? 'safety-failed' : ''}}">
-    <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#137d68" /></view>
+    <view class="safety-status-copy"><text>{{importing ? importLabel : importError}}</text><progress wx:if="{{importing}}" percent="{{importProgress}}" stroke-width="3" activeColor="#252528" /></view>
     <button wx:if="{{importing}}" class="safety-action" bindtap="cancelImport">取消检查</button>
     <button wx:elif="{{importCanRetry}}" class="safety-action" bindtap="retryImport" disabled="{{busy || saving || sharing}}">重新检查</button>
   </view>
@@ -67,13 +66,13 @@
       <button wx:if="{{customPreset}}" class="icon-button copy-preset" data-copy="true" bindtap="savePreset" disabled="{{busy || importing || saving || sharing}}" aria-label="另存预设"><image src="/images/ui/copy.svg" /></button>
       <button wx:if="{{customPreset}}" class="icon-button delete-preset" bindtap="deletePreset" disabled="{{busy || importing || saving || sharing}}" aria-label="删除预设"><image src="/images/ui/trash.svg" /></button>
     </view>
-    <template is="config-form" data="{{c:config,scope:'config',exactOnly:false,colors,positionNames,locked:busy || importing || saving}}" />
+    <template is="config-form" data="{{c:config,scope:'config',exactOnly:false,colors,positionNames,locked:busy || importing || saving || sharing}}" />
   </block>
   <block wx:else>
     <view class="section-heading"><text>输出规格<text class="count-label">已选 {{selectedCount}}</text></text><button class="text-button add-variant" bindtap="addVariant" disabled="{{busy || importing || saving || variants.length >= 6 || sharing}}"><image src="/images/ui/plus.svg" />新建规格</button></view>
     <checkbox-group class="variant-list" bindchange="toggleVariants">
       <view wx:for="{{variantViews}}" wx:key="id" class="variant-row">
-        <label class="variant-choice"><checkbox value="{{item.id}}" checked="{{item.selected}}" color="#137d68" disabled="{{busy || importing || saving || sharing}}" /><view class="variant-preview"><image wx:if="{{images.length}}" src="{{images[activeIndex].path}}" mode="{{item.fit === 'cover' ? 'aspectFill' : 'aspectFit'}}" style="{{item.previewStyle}}" /><view wx:else class="ratio-placeholder" style="{{item.previewStyle}}"><image src="/images/ui/image.svg" /></view></view><view class="variant-copy"><text class="variant-name">{{item.name}}</text><text class="variant-meta">{{item.width}} × {{item.height}} · {{item.format === 'jpg' ? 'JPG' : 'PNG'}}</text><text class="variant-meta">{{item.fit === 'cover' ? '居中裁剪' : '完整留白'}}{{item.targetKB ? ' · ' + item.targetKB + ' KB' : ''}}{{item.watermarkEnabled ? ' · 水印' : ''}}</text></view></label>
+        <label class="variant-choice"><checkbox value="{{item.id}}" checked="{{item.selected}}" color="#252528" disabled="{{busy || importing || saving || sharing}}" /><view class="variant-preview"><image wx:if="{{images.length}}" src="{{images[activeIndex].path}}" mode="{{item.fit === 'cover' ? 'aspectFill' : 'aspectFit'}}" style="{{item.previewStyle}}" /><view wx:else class="ratio-placeholder" style="{{item.previewStyle}}"><image src="/images/ui/image.svg" /></view></view><view class="variant-copy"><text class="variant-name">{{item.name}}</text><text class="variant-meta">{{item.width}} × {{item.height}} · {{item.format === 'jpg' ? 'JPG' : 'PNG'}}</text><text class="variant-meta">{{item.fit === 'cover' ? '居中裁剪' : '完整留白'}}{{item.targetKB ? ' · ' + item.targetKB + ' KB' : ''}}{{item.watermarkEnabled ? ' · 水印' : ''}}</text></view></label>
         <view class="variant-actions"><button class="icon-button edit-variant" data-index="{{index}}" bindtap="editVariant" disabled="{{busy || importing || saving || sharing}}" aria-label="编辑{{item.name}}"><image src="/images/ui/pencil.svg" /></button><button class="icon-button delete-variant" data-id="{{item.id}}" bindtap="deleteVariant" disabled="{{busy || importing || saving || variants.length <= 1 || sharing}}" aria-label="删除{{item.name}}"><image src="/images/ui/trash.svg" /></button></view>
       </view>
     </checkbox-group>
@@ -81,16 +80,16 @@
 
   <view wx:if="{{error}}" class="error-message"><image src="/images/ui/circle-alert.svg" /><text>{{error}}</text></view>
   <view wx:if="{{results.length}}" id="workflowResults" class="results workflow-results">
-    <view wx:if="{{localMode}}" class="local-mode-notice">本地处理模式 · 未完成内容合规检测</view>
     <view class="section-heading"><text>处理结果</text><text class="result-count">{{resultSummary}}</text></view>
     <button class="save-all" bindtap="saveResults" disabled="{{saving || busy || sharing}}"><image src="/images/ui/download.svg" />{{saving ? '正在保存' : '全部保存'}}</button>
     <view class="result-grid">
-      <view wx:for="{{results}}" wx:key="id" class="result-item"><image class="result-photo" src="{{item.path}}" mode="aspectFit" data-index="{{index}}" bindtap="previewResult" /><view class="result-label">{{item.label}}</view><view class="result-meta"><text>{{item.width}} × {{item.height}}</text><text>{{item.formatText}} · {{item.sizeText}}</text></view><view wx:if="{{item.targetKB}}" class="target-status {{item.targetMet ? '' : 'unmet'}}">{{item.targetMet ? '体积达标' : '超出体积上限'}} · {{item.targetKB}} KB</view><text wx:if="{{item.warning}}" class="warning">{{item.warning}}</text><view class="result-actions"><button data-index="{{index}}" bindtap="saveResults" disabled="{{saving || busy || sharing}}"><image src="/images/ui/download.svg" />保存</button></view><button class="share-result" data-index="{{index}}" bindtap="shareResult" disabled="{{busy || importing || saving || sharing}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view>
+      <view wx:for="{{results}}" wx:key="id" class="result-item"><image class="result-photo" src="{{item.path}}" mode="aspectFit" data-index="{{index}}" bindtap="previewResult" /><view class="result-label">{{item.label}}</view><view class="result-meta"><text>{{item.width}} × {{item.height}}</text><text>{{item.formatText}} · {{item.sizeText}}</text></view><view wx:if="{{item.targetKB}}" class="target-status {{item.targetMet ? '' : 'unmet'}}">{{item.targetMet ? '体积达标' : '超出体积上限'}} · {{item.targetKB}} KB</view><text wx:if="{{item.warning}}" class="warning">{{item.warning}}</text><next-tool path="{{item.path}}" disabled="{{busy || importing || saving || sharing}}" /><view class="result-actions"><button data-index="{{index}}" bindtap="saveResults" disabled="{{saving || busy || sharing}}" aria-label="保存此图片"><image src="/images/ui/download.svg" /><text>保存</text></button><button class="share-result" data-index="{{index}}" bindtap="shareResult" disabled="{{busy || importing || saving || sharing}}" aria-label="分享给好友"><image src="/images/ui/share-2.svg" /><text>分享</text></button></view></view>
     </view>
   </view>
+  <native-ad wx:if="{{results.length}}" />
 </view>
 <view class="bottom-bar" wx:if="{{!draft}}">
-  <view wx:if="{{busy}}" class="progress-row"><view>{{progressLabel}}<progress percent="{{progress}}" activeColor="#137d68" stroke-width="4" /></view><button bindtap="cancelProcess">取消</button></view>
+  <view wx:if="{{busy}}" class="progress-row"><view>{{progressLabel}}<progress percent="{{progress}}" activeColor="#252528" stroke-width="4" /></view><button bindtap="cancelProcess">取消</button></view>
   <block wx:else><view class="bottom-info"><text>{{images.length}} 张原图 → {{outputCount}} 张</text><text class="bottom-caption">{{importing ? importLabel : (mode === 'batch' ? presetName : selectedCount + ' 个输出规格')}}</text></view><button class="primary export-button" bindtap="process" disabled="{{importing || saving || !outputCount || sharing}}"><image src="/images/ui/sparkles-white.svg" />{{importing ? '检查中' : '生成图片'}}</button></block>
 </view>
 <view wx:if="{{draft}}" class="sheet-mask" catchtouchmove="noop">

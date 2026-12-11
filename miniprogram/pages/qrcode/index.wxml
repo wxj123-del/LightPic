@@ -1,0 +1,12 @@
+<view class="utility-page">
+  <view class="utility-section"><view class="segments"><button class="{{mode === 'generate' ? 'selected' : ''}}" data-mode="generate" bindtap="setMode" disabled="{{busy || saving || scanning}}">生成二维码</button><button class="{{mode === 'scan' ? 'selected' : ''}}" data-mode="scan" bindtap="setMode" disabled="{{busy || saving || scanning}}">扫码识别</button></view></view>
+  <block wx:if="{{mode === 'generate'}}"><view class="section-heading"><text>文本或链接</text><text class="result-count">最多 100 字符</text></view><textarea class="field-textarea" value="{{text}}" maxlength="100" placeholder="输入文本或链接" bindinput="changeText" disabled="{{busy || saving}}" aria-label="二维码文本或链接" />
+    <view class="field-line"><text>图片尺寸</text><text class="value">{{size}} px</text></view><view class="segments"><button wx:for="{{sizes}}" wx:key="*this" class="{{size === item ? 'selected' : ''}}" data-size="{{item}}" bindtap="setSize" disabled="{{busy || saving}}">{{item}} px</button></view>
+    <button class="primary utility-main" bindtap="generate" loading="{{busy}}" disabled="{{busy || saving || !ready || !text}}"><image src="/images/ui/sparkles-white.svg" />生成二维码</button>
+    <view wx:if="{{result}}" class="qr-result"><image src="{{result.path}}" mode="aspectFit" /><view class="utility-meta"><text>{{result.width}} × {{result.width}} · PNG</text><text>{{result.sizeText}}</text></view><view class="utility-actions"><button data-action="save" bindtap="deliver" disabled="{{busy || saving}}"><image src="/images/ui/download.svg" />保存到相册</button><button data-action="share" bindtap="deliver" disabled="{{busy || saving}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view></view>
+  </block>
+  <view wx:else class="utility-section"><view class="section-heading"><text>二维码 / 条形码</text></view><button class="utility-choose" bindtap="scan" disabled="{{scanning || saving}}"><image src="/images/ui/scan.svg" /><text>{{scanning ? '正在识别' : '打开扫码或从相册选择'}}</text></button><view wx:if="{{scanResult}}" class="scan-result"><text selectable>{{scanResult}}</text><button class="utility-main" bindtap="copyScan"><image src="/images/ui/copy.svg" />复制识别结果</button></view></view>
+  <view wx:if="{{error}}" class="error-message" role="alert"><image src="/images/ui/circle-alert.svg" /><text>{{error}}</text></view>
+  <next-tool wx:if="{{mode === 'generate' && result}}" path="{{result.path}}" disabled="{{busy || saving}}" />
+  <native-ad wx:if="{{result || scanResult}}" />
+</view><canvas type="2d" id="qrCanvas" class="hidden-canvas" />

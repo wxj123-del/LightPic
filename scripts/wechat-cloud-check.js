@@ -3,6 +3,7 @@ const automator = require('miniprogram-automator');
 const config = require('../miniprogram/config/content-safety');
 
 async function main() {
+  assert.notEqual(config.backend, 'server', 'Current backend is self-hosted; run npm run check:server');
   assert.ok(config.env, 'Configure miniprogram/config/content-safety.js first');
   const app = await automator.connect({ wsEndpoint: process.env.WECHAT_AUTOMATION_ENDPOINT || 'ws://127.0.0.1:9420' });
   try {

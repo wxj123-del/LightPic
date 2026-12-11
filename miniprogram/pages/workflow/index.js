@@ -3,6 +3,7 @@ const store = require('../../utils/workflow-presets');
 const history = require('../../utils/history');
 const imageCheck = require('../../utils/image-safety');
 const media = require('../../utils/media-access');
+const { readToolPath } = require('../../utils/tool-directory');
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const sizeText = (bytes) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -27,7 +28,7 @@ Page({
   data: {
     mode: 'batch', images: [], activeIndex: 0, presets: [], presetIndex: 0, presetName: '', customPreset: false, dirty: false,
     config: clone(store.DEFAULT_CONFIG), variants: [], variantViews: [], selectedCount: 0, outputCount: 0,
-    draft: null, draftIndex: -1, draftError: '', error: '', results: [], resultSummary: '', localMode: false,
+    draft: null, draftIndex: -1, draftError: '', error: '', results: [], resultSummary: '',
     busy: false, importing: false, saving: false, sharing: false, progress: 0, progressLabel: '',
     importStatus: '', importProgress: 0, importLabel: '', importError: '', importCanRetry: false,
     colors: ['#ffffff', '#202522', '#e05252', '#f2bd49', '#137d68', '#457bd5'],
@@ -42,6 +43,10 @@ Page({
     this.updateCounts();
     wx.setNavigationBarTitle({ title: mode === 'batch' ? '批量处理预设' : '一图多规格' });
     if (query.demo === '1') this.loadPaths(['/images/sample.jpg']);
+    else {
+      const path = readToolPath(query);
+      if (path) this.loadPaths([path]);
+    }
   },
   onReady() {
     this._canvasReady = new Promise((resolve, reject) => {
@@ -124,15 +129,14 @@ Page({
       }
       checkActive();
       this.setData({ importLabel: '正在检查图片' });
-      const checkMode = await imageCheck.checkImages(pending.added, { signal, allowLocalProcessing: true, onProgress: (progress) => {
+      await imageCheck.checkImages(pending.added, { signal, onProgress: (progress) => {
         if (!this._gone && !signal.aborted) this.setData({ importProgress: progress.total ? Math.round(progress.completed * 100 / progress.total) : 0, importLabel: progress.label || '正在检查图片' });
       } });
       checkActive();
-      imageCheck.assertReady(pending.added, { allowLocalProcessing: true });
+      imageCheck.assertReady(pending.added);
       const images = (pending.append ? this.data.images : []).concat(pending.added);
       this._pendingImport = null;
-      this.setData({ images, activeIndex: 0, importStatus: '', importError: '', importCanRetry: false,
-        localMode: checkMode === 'local-mode' || (pending.append && this.data.localMode) }); this.invalidate();
+      this.setData({ images, activeIndex: 0, importStatus: '', importError: '', importCanRetry: false }); this.invalidate();
     } catch (err) {
       if (!this._gone) this.setData({ importStatus: 'failed', importError: signal.aborted || err.code === 'CANCELLED' ? '检查已取消，图片尚未导入' : (err.message || '读取图片失败，请选择 JPG 或 PNG'), importCanRetry: true });
     }
@@ -255,7 +259,7 @@ Page({
       if (!variants.length) throw new Error('请至少选择一个输出规格');
     } catch (err) { this.showError(err, '处理参数无效'); return; }
     const images = this.data.images.slice();
-    try { imageCheck.assertReady(images, { allowLocalProcessing: true }); }
+    try { imageCheck.assertReady(images); }
     catch (err) {
       this._pendingImport = { paths: images.map((image) => image.path), added: images, append: false };
       this.setData({ importStatus: 'failed', importError: err.message || '请重新检查图片', importCanRetry: true });
@@ -266,17 +270,15 @@ Page({
     this.setData({ busy: true, progress: 0, progressLabel: '准备图片', error: '' });
     let outputs = [];
     let failure = '';
-    let localText = false;
     try {
       const texts = Array.from(new Set(variants.filter((variant) => variant.watermarkEnabled).map((variant) => variant.watermarkText.trim())));
       for (let index = 0; index < texts.length; index += 1) {
         this.setData({ progressLabel: `正在检查水印文字 ${index + 1}/${texts.length}` });
-        const textMode = await imageCheck.checkText(texts[index], { signal: this._signal, allowLocalProcessing: true });
-        localText = localText || textMode === 'local-mode';
+        await imageCheck.checkText(texts[index], { signal: this._signal });
         if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
       }
       if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
-      imageCheck.assertReady(images, { allowLocalProcessing: true });
+      imageCheck.assertReady(images);
       if (!this._canvasReady) throw new Error('画布未就绪，请稍后重试');
       const canvas = await this._canvasReady;
       if (this._gone || this._signal.aborted) throw Object.assign(new Error('处理已取消'), { code: 'CANCELLED' });
@@ -294,20 +296,18 @@ Page({
         if (!this._gone) this.setData({ error: '处理已取消，未完成的结果未保留' });
         return;
       }
-      let localMode = false;
       if (outputs.length) {
         this.setData({ progress: 0, progressLabel: '正在检查处理结果' });
-        const checkMode = await imageCheck.checkImages(outputs, { signal: this._signal, allowLocalProcessing: true, sources: images, localText, onProgress: (progress) => {
+        await imageCheck.checkImages(outputs, { signal: this._signal, sources: images, onProgress: (progress) => {
           if (!this._gone && !this._signal.aborted) this.setData({ progress: progress.total ? Math.round(progress.completed * 100 / progress.total) : 0, progressLabel: `检查处理结果：${progress.label || '检查中'}` });
         } });
         if (this._gone || this._signal.aborted) return;
-        imageCheck.assertReady(outputs, { allowLocalProcessing: true });
-        localMode = checkMode === 'local-mode';
+        imageCheck.assertReady(outputs);
       }
       const results = outputs.map((item, index) => Object.assign({}, item, { id: index, sizeText: sizeText(item.size), formatText: item.format.toUpperCase() }));
       const unmet = results.filter((item) => item.targetMet === false).length;
       accepted = true;
-      this.setData({ results, localMode, resultSummary: `${results.length} 张 · ${sizeText(results.reduce((sum, item) => sum + item.size, 0))}${unmet ? ` · ${unmet} 张超出体积` : ''}`,
+      this.setData({ results, resultSummary: `${results.length} 张 · ${sizeText(results.reduce((sum, item) => sum + item.size, 0))}${unmet ? ` · ${unmet} 张超出体积` : ''}`,
         error: failure ? `${failure}${results.length ? `，已完成的 ${results.length} 张仍可保存` : ''}` : '' });
       if (results.length) {
         try {
@@ -318,7 +318,10 @@ Page({
         if (!this._gone) wx.pageScrollTo({ selector: '#workflowResults', duration: 200 });
       }
     } catch (err) {
-      if (!this._gone) this.showError(new Error(this._signal.aborted || err.code === 'CANCELLED' ? '处理已取消，未完成的结果未保留' : (err.message || '处理结果未通过检查') + '，请重新生成'));
+      if (!this._gone) {
+        if (['REJECTED', 'REVIEW'].includes(err.code)) this.showError(err);
+        else this.showError(new Error(this._signal.aborted || err.code === 'CANCELLED' ? '处理已取消，未完成的结果未保留' : (err.message || '处理结果未通过检查') + '，请重新生成'));
+      }
     } finally {
       if (!accepted) this.cleanupResults(outputs);
       if (!this._gone) this.setData(Object.assign({ busy: false }, this._signal.aborted && !accepted ? { error: '处理已取消，未完成的结果未保留' } : {}));
@@ -333,8 +336,7 @@ Page({
     if (!result) return;
     this.setData({ sharing: true, error: '' });
     try {
-      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady,
-        onLocalMode: () => this.setData({ localMode: true }) });
+      await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady });
     } catch (error) {
       if (error.code !== 'CANCELLED') this.showError(error, '无法分享图片，请重试');
     } finally {
@@ -349,13 +351,15 @@ Page({
     try {
       const index = e.currentTarget.dataset.index;
       const results = index === undefined ? this.data.results : [this.data.results[Number(index)]];
-      await media.saveImages(results, { isActive: () => !this._gone,
-        assertReady: imageCheck.assertReady, onLocalMode: () => this.setData({ localMode: true }), onSaved: (count) => { saved = count; } });
+      saved = await media.saveImages(results, { isActive: () => !this._gone,
+        assertReady: imageCheck.assertReady, onSaved: (count) => { saved = count; } });
       if (!this._gone) wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
     } catch (err) {
       if (err && err.mediaAccess) {
         if (err.code !== 'CANCELLED') this.showError(new Error(`已保存 ${saved} 张。${err.message}`));
-      } else this.showError(err && err.code ? new Error((err.message || '结果需要重新检查') + '，请重新生成') : new Error(`已保存 ${saved} 张，其余未保存，请重试`));
+      } else if (err && ['REJECTED', 'REVIEW'].includes(err.code)) this.showError(err);
+      else this.showError(err && err.code ? new Error((err.message || '结果需要重新检查') + (['FILE_CHANGED', 'INVALID_IMAGE', 'UNAPPROVED'].includes(err.code)
+        ? '，请重新生成' : '，图片已保留，请重试保存')) : new Error(`已保存 ${saved} 张，其余未保存，请重试`));
     }
     finally {
       if (!this._gone) this.setData({ saving: false });

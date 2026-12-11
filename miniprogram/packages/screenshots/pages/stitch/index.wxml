@@ -1,0 +1,23 @@
+<import src="../../parts.wxml" />
+<template name="trim">
+  <view class="trim-title"><text>{{label}}</text><text>{{value}} px</text></view>
+  <view class="trim-row"><button class="symbol" bindtap="trim" data-key="{{keyName}}" data-step="-1" disabled="{{busy || !value}}" aria-label="减少一像素"><image src="/images/ui/minus.svg"/></button><slider min="0" max="{{limit}}" value="{{value}}" step="1" bindchange="trim" data-key="{{keyName}}" activeColor="#252528" block-size="18" disabled="{{busy}}" /><button class="symbol" bindtap="trim" data-key="{{keyName}}" data-step="1" disabled="{{busy || value >= limit}}" aria-label="增加一像素"><image src="/images/ui/plus.svg"/></button></view>
+</template>
+<view class="utility-page">
+  <view class="utility-section">
+    <button wx:if="{{!images.length}}" class="utility-choose" bindtap="choose" disabled="{{!ready || busy}}"><image src="/images/tools/stitch.svg" />选择聊天截图</button>
+    <view wx:for="{{images}}" wx:key="id" class="shot"><image src="{{item.path}}" mode="aspectFill" /><text>截图 {{index + 1}}</text><button class="symbol" bindtap="arrange" data-index="{{index}}" data-direction="-1" disabled="{{busy || !index}}" aria-label="上移"><image src="/images/ui/arrow-up.svg"/></button><button class="symbol" bindtap="arrange" data-index="{{index}}" data-direction="1" disabled="{{busy || index === images.length - 1}}" aria-label="下移"><image src="/images/ui/arrow-down.svg"/></button><button class="symbol" bindtap="arrange" data-index="{{index}}" data-direction="remove" disabled="{{busy}}" aria-label="移除"><image src="/images/ui/trash.svg"/></button></view>
+    <view wx:if="{{images.length && images.length < 9}}" class="utility-actions"><button bindtap="choose" disabled="{{busy}}"><image src="/images/ui/plus.svg"/>添加截图</button></view>
+  </view>
+  <view wx:if="{{seam}}" class="utility-section">
+    <view class="option-row"><button wx:for="{{joins}}" wx:key="pair" class="symbol {{selected === index ? 'active' : ''}}" data-index="{{index}}" bindtap="selectJoin" disabled="{{busy}}">{{index + 1}}/{{index + 2}}</button></view>
+    <view class="utility-meta"><text>截图 {{selected + 1}} 与 {{selected + 2}}</text><text>{{seam.manual ? '手动调整' : seam.matched ? '已匹配重叠区域' : '未找到可靠重叠'}}</text></view>
+    <view class="seam-preview"><view><image src="{{seam.upper.path}}" style="bottom:{{-200 * seam.bottom / seam.upper.width}}px;height:{{200 * seam.upper.height / seam.upper.width}}px" /></view><view><image src="{{seam.lower.path}}" style="top:{{-200 * seam.top / seam.lower.width}}px;height:{{200 * seam.lower.height / seam.lower.width}}px" /></view></view>
+    <template is="trim" data="{{label:'去掉上图底部',keyName:'bottom',value:seam.bottom,limit:seam.upper.height-1,busy}}" />
+    <template is="trim" data="{{label:'去掉下图顶部',keyName:'top',value:seam.top,limit:seam.lower.height-1,busy}}" />
+    <view wx:if="{{layout}}" class="utility-meta">成品 {{layout.width}} × {{layout.height}} px</view>
+    <button class="primary utility-main" bindtap="generate" disabled="{{busy || !layout}}"><image src="/images/ui/download-white.svg" />生成长截图</button>
+  </view>
+  <template is="status" data="{{busy,status,error}}" /><template is="output" data="{{result,busy}}" />
+  <canvas type="2d" id="work" class="hidden-canvas" />
+</view>

@@ -43,12 +43,25 @@ test('history shares the checked file without saving and keeps the entry after c
   assert.equal(page.data.checkError, '');
 });
 
-test('history rejection keeps the album untouched and shows a persistent error', async () => {
-  const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容未通过文件检查'), { code: 'REJECTED' }); });
+test('history rejection keeps the album untouched and shows only the generic violation message', async () => {
+  const { page, calls, event } = setup(async () => { throw Object.assign(new Error('内容含违规信息'), { code: 'REJECTED' }); });
   await page.save(event);
   assert.deepEqual(calls, ['check']);
-  assert.match(page.data.checkError, /未通过/);
+  assert.equal(page.data.checkError, '内容含违规信息');
   assert.equal(page.data.checking, false);
+});
+
+test('history save and share stay closed when moderation is unavailable or times out', async () => {
+  for (const code of ['UNAVAILABLE', 'TIMEOUT']) {
+    for (const action of ['save', 'share']) {
+      const message = code === 'TIMEOUT' ? '内容检测超时，请重新检测' : '内容检测服务暂不可用，请稍后重试';
+      const { page, calls, event, wx } = setup(async () => { throw Object.assign(new Error(message), { code }); });
+      wx.showShareImageMenu = () => calls.push('share');
+      await page[action](event);
+      assert.deepEqual(calls, ['check']);
+      assert.equal(page.data.checkError, message);
+    }
+  }
 });
 
 test('leaving history during review aborts and does not save or update the page', async () => {

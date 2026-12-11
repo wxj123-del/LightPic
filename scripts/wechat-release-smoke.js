@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const automator = require('./helpers/ui-automator');
+const { findTool } = require('./helpers/home-tools');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 
 const output = path.resolve(__dirname, '../artifacts/release-check');
@@ -90,7 +91,8 @@ async function main() {
   await until(async () => !(await page.data('importing')), 'local image import');
   assert.equal(await page.data('importError'), '');
   assert.equal((await page.data('images')).length, 1);
-  assert.ok(require('../miniprogram/config/content-safety').env);
+  const safetyConfig = require('../miniprogram/config/content-safety');
+  assert.ok(safetyConfig.backend === 'server' || safetyConfig.env, 'a server backend or cloud environment must be selected');
   console.log('image import: real file validation with simulated content moderation');
   // Only the automation process installs these substitutes. Nothing is added to production code.
   await app.evaluate(() => {
@@ -116,12 +118,13 @@ async function main() {
   await until(async () => !!await home.$('.brand-logo'), 'home logo');
   const logo = await app.evaluate(() => new Promise((resolve, reject) => wx.getImageInfo({ src: '/images/logo.png', success: resolve, fail: reject })));
   assert.equal(logo.width, 256); assert.equal(logo.height, 256);
-  assert.equal((await home.$$('.tool')).length, 12);
+  assert.equal((await home.$$('.tool')).length, 8);
+  assert.equal((await home.$$('.group-tab')).length, 5);
   await app.screenshot({ path: path.join(output, `home-${system.windowWidth}.png`) });
-  for (const tool of ['compress', 'crop', 'resize', 'convert', 'watermark', 'collage', 'grid', 'pixelate']) {
+  for (const tool of ['compress', 'crop', 'resize', 'convert', 'watermark', 'collage', 'grid', 'pixelate','adjust','redact','border','round','photo']) {
     console.log(`${tool}: starting`);
     const start = await app.reLaunch('/pages/index/index');
-    const button = await start.$(`.tool[data-tool="${tool}"]`);
+    const button = await findTool(start, tool);
     assert.ok(button, `${tool} entry exists`);
     await button.tap();
     await until(async () => (await app.currentPage()).path === 'pages/editor/index', `${tool} navigation`);
@@ -136,10 +139,21 @@ async function main() {
       await page.callMethod('updateOption', 'height', 480);
     }
     if (tool === 'crop') await page.callMethod('setRatio', { currentTarget: { dataset: { index: 1 } } });
+    if (['crop','redact','photo'].includes(tool)) await until(async()=>!!await page.data('options.crop'), 'selection rectangle');
+    if(tool==='adjust'){await page.callMethod('updateOption','brightness',20);await page.callMethod('updateOption','filter','sepia');}
+    if(tool==='redact'){await page.callMethod('updateOption','redactMode','solid');await page.callMethod('updateOption','color','#202522');}
+    if(tool==='border'){await page.callMethod('updateOption','borderRatio','square');await page.callMethod('updateOption','borderPadding',12);}
+    if(tool==='round')await page.callMethod('updateOption','roundShape','circle');
+    if(tool==='photo')await page.callMethod('setPhotoSpec',{detail:{value:1}});
+    if(['adjust','redact','border','round'].includes(tool))await until(async()=>{const d=await page.data();if(d.pixelPreviewError)throw new Error(d.pixelPreviewError);return d.pixelPreviewReady;},'tool live preview');
+    if(['adjust','redact','border','round','photo'].includes(tool))await app.screenshot({path:path.join(output,`${tool}-settings-${system.windowWidth}.png`)});
     if (tool === 'pixelate') await until(async () => await page.data('pixelPreviewReady'), 'pixel preview');
     report.tools[tool] = await generate(page, tool === 'grid' ? 9 : 1);
     if (tool === 'resize') assert.deepEqual([report.tools[tool][0].width, report.tools[tool][0].height], [640, 480]);
     if (tool === 'crop') assert.equal(report.tools[tool][0].width, report.tools[tool][0].height);
+    if(['round','border'].includes(tool))assert.equal(report.tools[tool][0].width,report.tools[tool][0].height);
+    if(tool==='photo')assert.deepEqual([report.tools[tool][0].width,report.tools[tool][0].height],[413,579]);
+    if(['adjust','redact','border','round','photo'].includes(tool)){await app.callWxMethod('pageScrollTo',{selector:'#results',duration:0});await app.screenshot({path:path.join(output,`${tool}-result-${system.windowWidth}.png`)});}
     await page.callMethod('saveResults', { currentTarget: { dataset: {} } });
     await until(async () => !(await page.data('saving')), 'simulated album save');
     assert.equal(await page.data('error'), '');
@@ -147,7 +161,7 @@ async function main() {
   }
   for (const mode of ['batch', 'variants']) {
     const start = await app.reLaunch('/pages/index/index');
-    await (await start.$(`.workflow-tool[data-mode="${mode}"]`)).tap();
+    await (await findTool(start, mode)).tap();
     await until(async () => (await app.currentPage()).path === 'pages/workflow/index', `${mode} navigation`);
     page = await app.currentPage();
     await page.callMethod('useDemo');

@@ -1,0 +1,13 @@
+<template name="status">
+  <view wx:if="{{busy}}" class="utility-status" role="status">{{status}}</view>
+  <view wx:if="{{error}}" class="error-message" role="alert">{{error}}</view>
+</template>
+<template name="output">
+  <view wx:if="{{result}}" id="output" class="utility-section">
+    <view class="utility-meta"><text>{{result.label}}</text><text>{{result.width}} × {{result.height}} · PNG</text></view>
+    <button class="output-preview" bindtap="preview" aria-label="预览成品"><image src="{{result.path}}" mode="aspectFit" /></button>
+    <next-tool path="{{result.path}}" disabled="{{busy}}" />
+    <view class="utility-actions"><button bindtap="deliver" disabled="{{busy}}"><image src="/images/ui/download.svg" />保存相册</button><button bindtap="deliver" data-action="share" disabled="{{busy}}"><image src="/images/ui/share-2.svg" />分享给好友</button></view>
+    <native-ad />
+  </view>
+</template>

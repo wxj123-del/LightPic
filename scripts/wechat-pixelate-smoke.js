@@ -157,7 +157,7 @@ async function main() {
   }
   console.log(`Opening home at ${system.windowWidth} px`);
   const home = await miniProgram.reLaunch('/pages/index/index');
-  const tool = await home.$('.tool[data-tool="pixelate"]');
+  const tool = await require('./helpers/home-tools').findTool(home, 'pixelate');
   assert.ok(tool, 'home must expose the pixelate tool');
   await tool.tap();
   await waitUntil(async () => (await miniProgram.currentPage()).path === 'pages/editor/index', 'pixelate editor navigation');

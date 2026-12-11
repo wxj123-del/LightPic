@@ -1,0 +1,3 @@
+<view wx:if="{{unitId}}" class="ad-frame {{loaded ? 'ad-frame-loaded' : ''}}" hidden="{{failed}}">
+  <ad-custom unit-id="{{unitId}}" bindload="onLoad" binderror="onError" />
+</view>

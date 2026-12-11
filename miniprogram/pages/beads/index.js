@@ -6,6 +6,7 @@ const { COLORS, PALETTES, getPalette } = require('../../data/bead-palette');
 const imageCheck = require('../../utils/image-safety');
 const media = require('../../utils/media-access');
 const history = require('../../utils/history');
+const { readToolPath } = require('../../utils/tool-directory');
 
 const wxCall = (method, args) => new Promise((resolve, reject) => wx[method](Object.assign({}, args, { success: resolve, fail: reject })));
 const cancelled = () => Object.assign(new Error('操作已取消'), { code: 'CANCELLED' });
@@ -15,7 +16,7 @@ Page({
     source: null, config: Object.assign({}, model.DEFAULTS), palettes: PALETTES, paletteIndex: 0,
     hasPattern: false, hasDraft: false, canvasReady: false, canvasHeight: 320,
     importing: false, choosing: false, working: false, saving: false, sharing: false,
-    error: '', progress: '', draftStatus: '', configDirty: false, localMode: false,
+    error: '', progress: '', draftStatus: '', configDirty: false,
     tab: 'colors', tool: 'move', tools: [
       { id: 'move', name: '移动', icon: 'hand' }, { id: 'paint', name: '画笔', icon: 'pencil' },
       { id: 'erase', name: '橡皮', icon: 'eraser' }, { id: 'pick', name: '取色', icon: 'pipette' },
@@ -33,6 +34,10 @@ Page({
     try { this._draft = draft.readDraft(); this.setData({ hasDraft: !!this._draft }); }
     catch (err) { this.showError(err); }
     if (query.demo === '1') this.loadPath('/images/sample.jpg');
+    else {
+      const path = readToolPath(query);
+      if (path) this.loadPath(path);
+    }
   },
   onReady() {
     const window = typeof wx.getWindowInfo === 'function' ? wx.getWindowInfo() : wx.getSystemInfoSync();
@@ -88,12 +93,12 @@ Page({
     this.setData({ importing: true, error: '', progress: '正在读取图片' });
     try {
       const source = await engine.getImageInfo(path); this.assertActive(signal);
-      const checkMode = await imageCheck.checkImages([source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+      await imageCheck.checkImages([source], { signal, onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
       } }); this.assertActive(signal);
       const dimensions = this.data.config.keepRatio ? model.fitGrid(source.width, source.height, 'width', Number(this.data.config.width) || 64) : {};
       const config = Object.assign({}, this.data.config, dimensions);
-      this.setData({ source, config, configDirty: !!this._editor, tab: this._editor ? 'settings' : this.data.tab, localMode: checkMode === 'local-mode' });
+      this.setData({ source, config, configDirty: !!this._editor, tab: this._editor ? 'settings' : this.data.tab });
     } catch (err) { this.showError(err); }
     finally { if (!this._gone) this.setData({ importing: false, progress: '' }); }
   },
@@ -127,11 +132,10 @@ Page({
         const answer = await wxCall('showModal', { title: '重新生成图纸？', content: '当前图纸上的手动修改会被替换。', confirmText: '重新生成' });
         this.assertActive(signal); if (!answer.confirm) return;
       }
-      const checkMode = await imageCheck.checkImages([this.data.source], { signal, allowLocalProcessing: true, onProgress: ({ label }) => {
+      await imageCheck.checkImages([this.data.source], { signal, onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
       } });
-      this.assertActive(signal); imageCheck.assertReady([this.data.source], { allowLocalProcessing: true });
-      this.setData({ localMode: checkMode === 'local-mode' });
+      this.assertActive(signal); imageCheck.assertReady([this.data.source]);
       this.setData({ progress: '正在生成图纸' });
       const canvas = await this._canvasReady; this.assertActive(signal);
       const rgba = await engine.sampleImagePixels(canvas, this.data.source, config, signal);
@@ -339,12 +343,11 @@ Page({
         const result = await engine.renderCanvasImage(canvas, sheet, (ctx) => renderer.drawSheet(ctx, pattern, sheet), signal);
         outputs.push(Object.assign({}, result, { label: sheet.label, id: outputs.length }));
       }
-      const checkMode = await imageCheck.checkImages(outputs, { signal, allowLocalProcessing: true,
+      await imageCheck.checkImages(outputs, { signal,
         sources: this.data.source ? [this.data.source] : undefined, onProgress: ({ label }) => {
         if (!this._gone && !signal.aborted) this.setData({ progress: label });
-      } }); this.assertActive(signal); imageCheck.assertReady(outputs, { allowLocalProcessing: true });
-      const localMode = checkMode === 'local-mode';
-      this.invalidateResults(); accepted = true; this.setData({ results: outputs, localMode });
+      } }); this.assertActive(signal); imageCheck.assertReady(outputs);
+      this.invalidateResults(); accepted = true; this.setData({ results: outputs });
       try {
         imageCheck.assertReady(outputs);
         const saved = await history.addHistory(outputs, 'beads');
@@ -370,18 +373,20 @@ Page({
     if (!results[0]) return;
     this.setData({ saving: true, error: '' }); let saved = 0;
     try {
-      await media.saveImages(results, { isActive: () => !this._gone, assertReady: imageCheck.assertReady,
-        onLocalMode: () => this.setData({ localMode: true }), onSaved: (value) => { saved = value; } });
+      saved = await media.saveImages(results, { isActive: () => !this._gone, assertReady: imageCheck.assertReady,
+        onSaved: (value) => { saved = value; } });
       if (!this._gone) wx.showToast({ title: `已保存 ${saved} 张`, icon: 'success' });
-    } catch (err) { if (err.code !== 'CANCELLED') this.showError(new Error(`已保存 ${saved} 张。${err.message || '保存失败，请重试'}`)); }
+    } catch (err) {
+      if (err.code !== 'CANCELLED') this.showError(['REJECTED', 'REVIEW'].includes(err.code)
+        ? err : new Error(`已保存 ${saved} 张。${err.message || '保存失败，请重试'}`));
+    }
     finally { if (!this._gone) this.setData({ saving: false }); else this.cleanup(this.data.results); }
   },
   async shareResult(e) {
     if (this.locked()) return;
     const result = this.data.results[Number(e.currentTarget.dataset.index)]; if (!result) return;
     this.setData({ sharing: true, error: '' });
-    try { await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady,
-      onLocalMode: () => this.setData({ localMode: true }) }); }
+    try { await media.shareImage(result, { isActive: () => !this._gone, assertReady: imageCheck.assertReady }); }
     catch (err) { if (err.code !== 'CANCELLED') this.showError(err); }
     finally { if (!this._gone) this.setData({ sharing: false }); else this.cleanup(this.data.results); }
   },

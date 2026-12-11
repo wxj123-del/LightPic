@@ -1,0 +1,17 @@
+<import src="../../parts.wxml" />
+<view class="utility-page">
+  <view wx:if="{{!images.length}}" class="utility-section"><button class="utility-choose" bindtap="choose" disabled="{{busy || !ready}}"><image src="/images/tools/annotate.svg" />选择截图</button></view>
+  <view class="stage-wrap {{images.length ? '' : 'offscreen'}}"><canvas type="2d" id="stage" disable-scroll="true" catchtouchstart="start" catchtouchmove="move" catchtouchend="end" catchtouchcancel="cancelStroke" /></view>
+  <block wx:if="{{images.length}}">
+    <view class="option-row"><button wx:for="{{modes}}" wx:key="id" data-mode="{{item.id}}" class="mark-mode {{mode === item.id ? 'active' : ''}}" bindtap="select" disabled="{{busy}}"><image src="/images/ui/{{item.icon}}.svg" /><text>{{item.name}}</text></button></view>
+    <input wx:if="{{mode === 'text'}}" class="mark-text" maxlength="40" value="{{text}}" bindinput="input" disabled="{{busy}}" placeholder="输入文字后点选位置" />
+    <view class="option-row">
+      <block wx:if="{{mode !== 'cover'}}"><button wx:for="{{colors}}" wx:key="*this" class="swatch {{color === item ? 'selected' : ''}}" data-color="{{item}}" bindtap="select" disabled="{{busy}}" aria-label="标注颜色 {{item}}"><view style="background:{{item}}" /></button></block>
+      <button class="symbol" bindtap="undo" disabled="{{!count || busy}}" aria-label="撤销"><image src="/images/ui/undo-2.svg" /></button><button class="symbol" bindtap="redo" disabled="{{!redos || busy}}" aria-label="重做"><image src="/images/ui/redo-2.svg" /></button>
+    </view>
+    <view class="utility-meta"><text>已添加 {{count}} 个标注</text><button bindtap="choose" disabled="{{busy}}">更换截图</button></view>
+    <button class="primary utility-main" bindtap="generate" disabled="{{!count || busy}}"><image src="/images/ui/download-white.svg" />生成标注图</button>
+  </block>
+  <template is="status" data="{{busy,status,error}}" /><template is="output" data="{{result,busy}}" />
+  <canvas type="2d" id="work" class="hidden-canvas" />
+</view>

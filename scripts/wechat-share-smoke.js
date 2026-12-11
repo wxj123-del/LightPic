@@ -50,6 +50,7 @@ async function main() {
     if (name === 'history') {
       await until(async () => !(await page.data('loading')), 'history load');
       await page.setData({ entries: [{ id: 'share-smoke', path: '/images/sample.jpg', label: '示例图片', width: 1200, height: 800, format: 'JPG', sizeText: '233 KB', dateText: '本地记录' }] });
+      await page.callMethod('updateView');
       selected = '/images/sample.jpg'; selector = '.icon-actions .action-icon';
     } else {
       await until(async () => !(await page.data('importing')) && (await page.data('images')).length === 1, `${name} import`);

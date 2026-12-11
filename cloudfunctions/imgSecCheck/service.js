@@ -3,8 +3,15 @@ const https = require('node:https');
 
 const TASKS = 'lightpic_safety_tasks';
 const CALLBACKS = 'lightpic_safety_callbacks';
+const QUOTAS = 'lightpic_safety_quotas';
 const TTL = 30 * 60 * 1000;
 const MAX_BYTES = 8 * 1024 * 1024;
+const DAILY_IMAGE_LIMIT = 20;
+const DAILY_TEXT_LIMIT = 50;
+const GLOBAL_CALL_LIMIT = 150000;
+const RATE_INTERVAL = 1000;
+const RATE_LEASE_TTL = 60000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const TERMINAL = new Set(['pass', 'reject', 'review', 'error']);
 const MESSAGES = {
   NOT_CONFIGURED: '图片检测服务尚未配置完成，请稍后重试',
@@ -13,7 +20,10 @@ const MESSAGES = {
   TOO_LARGE: '检测图片超过 8 MB，请压缩后重试', INVALID_IMAGE: '检测图片格式无效，请重新选择图片',
   TIMEOUT: '检测超时，请重新检测', CANCELLED: '检测已取消',
   SERVICE_ERROR: '检测服务暂时不可用，请稍后重试', DOWNLOAD_FAILED: '检测图片读取失败，请重新检测',
-  RISKY: '内容含违规信息，请更换图片或修改文字', REVIEW: '内容仍需审核，请更换内容后重试',
+  RISKY: '内容含违规信息', REVIEW: '内容含违规信息',
+  USER_IMAGE_QUOTA: '今日图片检测次数已用完，请明天再试', USER_TEXT_QUOTA: '今日文字检测次数已用完，请明天再试',
+  GLOBAL_QUOTA: '免费版检测额度已用完，请稍后再试',
+  RATE_LIMITED: '检测服务繁忙，请稍后重试',
 };
 
 function failure(code) { return Object.assign(new Error(MESSAGES[code] || MESSAGES.SERVICE_ERROR), { code }); }
@@ -26,6 +36,14 @@ function readConfig(env = {}) {
   const callbackConfigured = /^wx[a-zA-Z0-9]{16}$/.test(appid) && /^[a-zA-Z0-9_-]{1,128}$/.test(environment)
     && /^[a-zA-Z0-9]{3,32}$/.test(token) && /^[a-zA-Z0-9+/]{43}$/.test(aesKey);
   return { appid, environment, token, aesKey, callbackConfigured, ready: callbackConfigured && env.LIGHTPIC_SAFETY_READY === 'true' };
+}
+
+function dayKey(timestamp) {
+  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function quotaId(owner, day) {
+  return crypto.createHash('sha256').update(`${owner}:${day}`).digest('hex');
 }
 
 function publicTask(task) {
@@ -91,7 +109,7 @@ function inspectMedia(url) {
   });
 }
 
-function createService({ cloud, store, config, now = Date.now, randomId = () => crypto.randomBytes(16).toString('hex'), inspect = inspectMedia }) {
+function createService({ cloud, store, config, now = Date.now, randomId = () => crypto.randomBytes(16).toString('hex'), inspect = inspectMedia, validateFile = checkFile }) {
   function authorize(context) {
     if (!config.ready) throw failure('NOT_CONFIGURED');
     if (!context || !/^[a-zA-Z0-9_-]{1,128}$/.test(context.OPENID || '') || context.APPID !== config.appid
@@ -134,7 +152,7 @@ function createService({ cloud, store, config, now = Date.now, randomId = () => 
 
   async function submit(event, owner) {
     let task = await owned(event.taskId, owner);
-    checkFile(event.fileID, task, config.environment);
+    validateFile(event.fileID, task, config.environment);
     if (task.fileID && task.fileID !== event.fileID) throw failure('INVALID_FILE');
     if (task.status !== 'ready') {
       if (!task.fileID) task = await store.mutate(TASKS, task._id, (current) => current && Object.assign({}, current, { fileID: event.fileID, cleaned: false }));
@@ -147,11 +165,20 @@ function createService({ cloud, store, config, now = Date.now, randomId = () => 
       return Object.assign({}, current, { status: 'pending', fileID: event.fileID, attemptId });
     });
     if (!task || task.attemptId !== attemptId) return publicTask(await cleanFile(await reconcile(task)));
+    let lease;
     try {
+      lease = await store.reserveQuota({ owner, action: 'submit', timestamp: now(), leaseId: attemptId });
+      if (!lease.allowed) {
+        task = await store.mutate(TASKS, task._id, (current) => current && current.status === 'pending' && current.attemptId === attemptId
+          ? Object.assign({}, current, { status: 'ready', attemptId: '' }) : current);
+        if (!task || task.status !== 'ready') return publicTask(await cleanFile(task));
+        return Object.assign(outcome(lease.code), { retryAfterMs: lease.retryAfterMs });
+      }
       const urls = await cloud.getTempFileURL({ fileList: [{ fileID: task.fileID, maxAge: 3600 }] });
       const file = urls && urls.fileList && urls.fileList[0];
       if (!file || file.fileID !== task.fileID || file.status !== 0 || typeof file.tempFileURL !== 'string') throw failure('DOWNLOAD_FAILED');
       await inspect(file.tempFileURL);
+      if (now() >= lease.expiresAt) throw failure('TIMEOUT');
       const latest = await store.get(TASKS, task._id);
       if (!latest || latest.status !== 'pending' || latest.expiresAt <= now()) return publicTask(await cleanFile(await owned(task._id, owner)));
       const result = await cloud.openapi.security.mediaCheckAsync({ mediaUrl: file.tempFileURL, mediaType: 2, version: 2, scene: 4, openid: owner });
@@ -161,6 +188,8 @@ function createService({ cloud, store, config, now = Date.now, randomId = () => 
     } catch (error) {
       const code = Object.prototype.hasOwnProperty.call(MESSAGES, error.code) ? error.code : 'SERVICE_ERROR';
       task = await store.mutate(TASKS, task._id, (current) => current && current.status === 'pending' ? Object.assign({}, current, { status: 'error', code }) : current);
+    } finally {
+      if (lease && lease.allowed) await store.releaseRate(attemptId, now());
     }
     return publicTask(await cleanFile(task));
   }
@@ -169,27 +198,39 @@ function createService({ cloud, store, config, now = Date.now, randomId = () => 
     try {
       const owner = authorize(context);
       if (!event || typeof event !== 'object' || Array.isArray(event) || event.httpMethod || event.Type) throw failure('INVALID_INPUT');
-      if (event.action === 'prepare') {
+      const action = event.action;
+      if (!['prepare', 'submit', 'status', 'abandon', 'text'].includes(action)) throw failure('INVALID_INPUT');
+      if (action === 'text' && (typeof event.text !== 'string' || !event.text.trim() || Array.from(event.text).length > 100)) {
+        throw failure('INVALID_INPUT');
+      }
+      if (action === 'prepare') {
+        const quota = await store.reserveQuota({ owner, action, timestamp: now() });
+        if (!quota.allowed) return outcome(quota.code);
         const taskId = randomId();
         const task = { _id: taskId, owner, cloudPath: `moderation/${owner}/${taskId}.jpg`, status: 'ready', createdAt: now(), expiresAt: now() + TTL, cleaned: false };
         await store.mutate(TASKS, taskId, (existing) => { if (existing) throw failure('SERVICE_ERROR'); return task; });
         return publicTask(task);
       }
-      if (event.action === 'submit') return await submit(event, owner);
-      if (event.action === 'status') return publicTask(await cleanFile(await reconcile(await owned(event.taskId, owner))));
-      if (event.action === 'abandon') {
+      if (action === 'submit') return await submit(event, owner);
+      if (action === 'status') return publicTask(await cleanFile(await reconcile(await owned(event.taskId, owner))));
+      if (action === 'abandon') {
         let task = await owned(event.taskId, owner);
-        if (event.fileID !== undefined) checkFile(event.fileID, task, config.environment);
+        if (event.fileID !== undefined) validateFile(event.fileID, task, config.environment);
         task = await store.mutate(TASKS, task._id, (current) => current && Object.assign({}, current, {
           status: 'error', code: 'CANCELLED', fileID: current.fileID || event.fileID || '',
         }));
         return publicTask(await cleanFile(task));
       }
-      if (event.action === 'text') {
-        if (typeof event.text !== 'string' || !event.text.trim() || Array.from(event.text).length > 100) throw failure('INVALID_INPUT');
-        const response = await cloud.openapi.security.msgSecCheck({ content: event.text, version: 2, scene: 4, openid: owner });
-        const result = resultStatus(response);
-        return result.code ? Object.assign(result, { message: MESSAGES[result.code] }) : result;
+      if (action === 'text') {
+        const leaseId = randomId();
+        const quota = await store.reserveQuota({ owner, action, timestamp: now(), leaseId });
+        if (!quota.allowed) return Object.assign(outcome(quota.code), quota.retryAfterMs ? { retryAfterMs: quota.retryAfterMs } : {});
+        try {
+          if (now() >= quota.expiresAt) throw failure('TIMEOUT');
+          const response = await cloud.openapi.security.msgSecCheck({ content: event.text, version: 2, scene: 4, openid: owner });
+          const result = resultStatus(response);
+          return result.code ? Object.assign(result, { message: MESSAGES[result.code] }) : result;
+        } finally { await store.releaseRate(leaseId, now()); }
       }
       throw failure('INVALID_INPUT');
     } catch (error) { return outcome(Object.prototype.hasOwnProperty.call(MESSAGES, error.code) ? error.code : 'SERVICE_ERROR'); }
@@ -218,19 +259,44 @@ function createService({ cloud, store, config, now = Date.now, randomId = () => 
       if (task.expiresAt <= now() && (!task.fileID || task.cleaned)) { await store.remove(TASKS, task._id); removed += 1; }
     }
     await store.removeExpiredCallbacks(now());
+    await store.removeExpiredQuotas(now());
     return { status: 'complete', removed };
   }
 
   return { client, receiveCallback, cleanup };
 }
 
-function createCloudStore(db) {
+function createCloudStore(db, limits = {}) {
+  const imageLimit = limits.dailyImageLimit ?? DAILY_IMAGE_LIMIT;
+  const textLimit = limits.dailyTextLimit ?? DAILY_TEXT_LIMIT;
+  const callLimit = limits.globalCallLimit === null ? null : limits.globalCallLimit ?? GLOBAL_CALL_LIMIT;
+  if (![imageLimit, textLimit].every((value) => Number.isSafeInteger(value) && value > 0)
+    || callLimit !== null && (!Number.isSafeInteger(callLimit) || callLimit < 1)) throw new Error('INVALID_LIMITS');
   async function getFrom(database, name, id) {
-    try { const result = await database.collection(name).doc(id).get(); return result.data || null; }
+    try {
+      const ref = database.collection(name).doc(id);
+      const result = typeof database.get === 'function' ? await database.get(ref) : await ref.get();
+      return result.data || null;
+    }
     catch (error) {
       if (error && /document[^\n]*(does not exist|not exist|not found)/i.test(error.errMsg || error.message || '')) return null;
       throw error;
     }
+  }
+  function counter(value) { return Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER; }
+  async function globalFrom(transaction) {
+    const global = await getFrom(transaction, QUOTAS, 'global') || {
+      _id: 'global', calls: 0, nextAt: 0, leaseId: '', leaseExpiresAt: 0,
+    };
+    if (!global || !counter(global.calls) || !counter(global.nextAt) || !counter(global.leaseExpiresAt)
+      || typeof global.leaseId !== 'string' || global.expiresAt !== undefined) throw failure('SERVICE_ERROR');
+    return global;
+  }
+  async function write(transaction, id, record) {
+    const data = Object.assign({}, record); delete data._id;
+    const ref = transaction.collection(QUOTAS).doc(id);
+    if (typeof transaction.set === 'function') await transaction.set(ref, data);
+    else await ref.set({ data });
   }
   return {
     get: (name, id) => getFrom(db, name, id),
@@ -239,7 +305,9 @@ function createCloudStore(db) {
       const next = change(current);
       if (next && next !== current) {
         const data = Object.assign({}, next); delete data._id;
-        await transaction.collection(name).doc(id).set({ data });
+        const ref = transaction.collection(name).doc(id);
+        if (typeof transaction.set === 'function') await transaction.set(ref, data);
+        else await ref.set({ data });
       }
       return next;
     }),
@@ -254,7 +322,61 @@ function createCloudStore(db) {
       const result = await db.collection(CALLBACKS).where({ expiresAt: db.command.lte(timestamp) }).limit(100).get();
       for (const entry of result.data) await db.collection(CALLBACKS).doc(entry._id).remove();
     },
+    async removeExpiredQuotas(timestamp) {
+      const result = await db.collection(QUOTAS).where({ expiresAt: db.command.lte(timestamp) }).limit(100).get();
+      for (const entry of result.data) {
+        if (/^[a-f0-9]{64}$/.test(entry._id)) await db.collection(QUOTAS).doc(entry._id).remove();
+      }
+    },
+    async recordInvocation() {
+      return db.runTransaction(async (transaction) => {
+        const global = await globalFrom(transaction);
+        await write(transaction, 'global', Object.assign({}, global, { calls: global.calls + 1 }));
+      });
+    },
+    async reserveQuota({ owner, action, timestamp, leaseId }) {
+      return db.runTransaction(async (transaction) => {
+        const global = await globalFrom(transaction);
+        const isImage = action === 'prepare';
+        const isText = action === 'text';
+        if (!isImage && !isText && action !== 'submit') throw failure('INVALID_INPUT');
+        if (!counter(timestamp)) throw failure('SERVICE_ERROR');
+        // Existing image tasks remain queryable, submittable and cancellable after the cutoff.
+        if ((isImage || isText) && callLimit !== null && global.calls >= callLimit) return { allowed: false, code: 'GLOBAL_QUOTA' };
+        const day = dayKey(timestamp);
+        const userId = quotaId(owner, day);
+        let user;
+        if (isImage || isText) {
+          user = await getFrom(transaction, QUOTAS, userId) || { images: 0, texts: 0,
+            expiresAt: Date.parse(`${day}T00:00:00+08:00`) + 3 * DAY_MS };
+          if (!counter(user.images) || !counter(user.texts) || !counter(user.expiresAt) || user.expiresAt <= timestamp) throw failure('SERVICE_ERROR');
+          if (isImage && user.images >= imageLimit) return { allowed: false, code: 'USER_IMAGE_QUOTA' };
+          if (isText && user.texts >= textLimit) return { allowed: false, code: 'USER_TEXT_QUOTA' };
+        }
+        if (!isImage) {
+          if (typeof leaseId !== 'string' || !/^[a-f0-9]{32}$/.test(leaseId)) throw failure('SERVICE_ERROR');
+          const availableAt = Math.max(global.nextAt, global.leaseId ? global.leaseExpiresAt + RATE_INTERVAL : 0);
+          if (timestamp < availableAt) return { allowed: false, code: 'RATE_LIMITED', retryAfterMs: Math.min(5000, availableAt - timestamp) };
+          // A shared lease prevents slow requests on separate instances from bunching at dispatch.
+          Object.assign(global, { leaseId, leaseExpiresAt: timestamp + RATE_LEASE_TTL });
+        }
+        if (user) await write(transaction, userId, Object.assign({}, user, isImage ? { images: user.images + 1 } : { texts: user.texts + 1 }));
+        await write(transaction, 'global', global);
+        return { allowed: true, expiresAt: timestamp + RATE_LEASE_TTL };
+      });
+    },
+    async releaseRate(leaseId, timestamp) {
+      return db.runTransaction(async (transaction) => {
+        const global = await globalFrom(transaction);
+        if (!counter(timestamp)) throw failure('SERVICE_ERROR');
+        if (global.leaseId === leaseId) await write(transaction, 'global', Object.assign({}, global,
+          { leaseId: '', leaseExpiresAt: 0, nextAt: Math.max(global.nextAt, timestamp + RATE_INTERVAL) }));
+      });
+    },
   };
 }
 
-module.exports = { createService, createCloudStore, readConfig, inspectMedia, resultStatus, TASKS, CALLBACKS, TTL, MAX_BYTES };
+module.exports = {
+  createService, createCloudStore, readConfig, inspectMedia, resultStatus, TASKS, CALLBACKS, QUOTAS, TTL, MAX_BYTES,
+  DAILY_IMAGE_LIMIT, DAILY_TEXT_LIMIT, GLOBAL_CALL_LIMIT, RATE_INTERVAL, RATE_LEASE_TTL,
+};
